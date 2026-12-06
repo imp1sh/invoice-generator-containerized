@@ -1,0 +1,62 @@
+# One-shot generation: render a specific invoice definition (or a
+# resolved snapshot) once, e.g. for a manual or corrected invoice.
+#
+#   kubectl apply -f k8s/job.yaml
+#   kubectl logs -f job.batch/invoice-generate
+#
+# For a different invoice, change args or use `kubectl create job
+# --from=cronjob/invoice-run-due` to run the daily engine on demand.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: invoice-generate
+spec:
+  backoffLimit: 1
+  # Remove the finished job automatically; check the logs before it
+  # expires (or raise this).
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # PVCs are usually root-owned: fsGroup makes the data volume
+        # writable by the invoice user.
+        fsGroup: 1000
+        runAsUserChangePolicy: Never # K8s >= 1.23; harmless on older
+      containers:
+        - name: invoice
+          image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+          imagePullPolicy: Always
+          # Change to any definition in /data/invoices, e.g.
+          #   ["generate", "/data/invoices/2026-03-acme.yaml"]
+          # or run the due-engine on demand:
+          #   ["run-due", "--dry-run"]
+          args: ["run-due", "--dry-run"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: invoice-data
+        - name: tmp
+          emptyDir: {}

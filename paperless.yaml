@@ -1,5 +1,6 @@
 # Paperless-ngx upload config (paperless.yaml)
-# Usage: invoice -paperless -company company.yaml invoice.yaml
+# Usage: invoice -paperless generate invoice.yaml
+# Keep this file next to company.yaml on the data volume.
 #
 # TIP: the API key is a real secret. Keep it out of version control by
 # creating a "paperless.local.yaml" next to this file with the same

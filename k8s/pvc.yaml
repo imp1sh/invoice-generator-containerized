@@ -1,0 +1,25 @@
+# The invoice data volume: everything the generator reads and writes
+# lives here so the image itself stays free of business data (the repo
+# and the registry are public).
+#
+# Layout:
+#   /data/company.yaml     your sender data
+#   /data/customers/       one customer YAML per file
+#   /data/products/        one product YAML per file
+#   /data/invoices/        invoice definitions (incl. recurring)
+#   /data/out/             generated PDFs + resolved snapshots
+#
+# Populate it once via a helper pod, rsync over kubectl cp, or by
+# mounting it on your workstation:
+#   docker run --rm -it -v invoice-data:/data \
+#     ghcr.io/imp1sh/invoice-generator-containerized:latest sh
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+  # storageClassName: fast-ssd

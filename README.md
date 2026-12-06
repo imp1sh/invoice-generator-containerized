@@ -1,145 +1,140 @@
 # invoice-generator
 
-[![CI](https://github.com/kiefer-networks/invoice-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/kiefer-networks/invoice-generator/actions/workflows/ci.yml)
-[![Security](https://github.com/kiefer-networks/invoice-generator/actions/workflows/security.yml/badge.svg)](https://github.com/kiefer-networks/invoice-generator/actions/workflows/security.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/kiefer-networks/invoice-generator.svg)](https://pkg.go.dev/github.com/kiefer-networks/invoice-generator)
+[![CI](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/ci.yml/badge.svg)](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/ci.yml)
+[![Security](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/security.yml/badge.svg)](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/security.yml)
+[![Image](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/image.yml/badge.svg)](https://github.com/imp1sh/invoice-generator-containerized/actions/workflows/image.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A fast, single-binary CLI tool that generates professional invoice and
-quote PDFs from simple YAML or TOML config files. Supports 7 languages,
-customizable HTML templates, and ZUGFeRD/Factur-X e-invoicing. Runs
-natively on Linux, macOS, and Windows.
+A cloud-native fork of [kiefer-networks/invoice-generator](https://github.com/kiefer-networks/invoice-generator)
+that generates professional invoice and quote PDFs from a data volume:
+customers and products are referenced, not duplicated, every invoice is
+fully reproducible through a resolved snapshot, and recurring invoices
+run on a Kubernetes CronJob. Ships as a container image for
+linux/amd64 and linux/arm64 — Windows and macOS are not supported.
 
-## Features
+- **Container image** built automatically on every push to `main`:
+  `ghcr.io/imp1sh/invoice-generator-containerized`
+- **Reference-based invoices**: `customer: acme` and
+  `product: hosting` resolve against `customers/` and `products/` on the
+  mounted data volume
+- **Fully reproducible**: every generation writes a resolved snapshot
+  YAML next to the PDF — customer, items and prices pinned, re-renderable
+  byte-for-byte even after the referenced files change
+- **Recurring invoices**: a `schedule:` block plus a single daily
+  Kubernetes CronJob (`invoice run-due`); reruns and retries are
+  idempotent
+- **ZUGFeRD / Factur-X** e-invoice XML embedding (BASIC profile,
+  EN 16931) — invoices only
+- **Dual renderer**: HTML template + headless Chromium (best quality)
+  with a built-in fpdf fallback
+- **7 languages**, locale-aware formatting, 20+ currencies
+- **Paperless-ngx upload** of the generated PDF
+- **No business data in the image or the repo** — the fork is public,
+  so everything customer-related lives on the mounted volume only
 
-- **PDF generation** for both **invoices** and **quotes (Angebote)** from YAML/TOML configuration files
-- **Dual renderer**: HTML template + Chrome/Chromium/Edge (best quality) with built-in fpdf fallback
-- **ZUGFeRD / Factur-X** e-invoice XML embedding (BASIC profile, EN 16931) — invoices only
-- **7 languages**: German, English, French, Spanish, Italian, Dutch, Portuguese
-- **Customizable HTML template** — extract, edit CSS/layout, use your own design
-- **Locale-aware formatting** — currency symbols, decimal/thousand separators, date formats
-- **20+ currencies** supported out of the box
-- **Logo support** — SVG, PNG, JPG
-- **Local config overrides** — keep real bank/tax data out of version control
-- **Paperless-ngx upload** — optionally send the generated PDF straight into your document archive
-- **Cross-platform** — Linux, macOS, and Windows, with automatic font/browser discovery on each
-- **Single binary**, no runtime dependencies (Chrome/Chromium/Edge optional for the HTML renderer)
-- **English config schema** — all YAML/TOML field names are English, regardless of invoice language
-
-## Quick Start
+## Quick Start (container)
 
 ```bash
-# Build
-go build -o invoice ./cmd/invoice
+# The data volume layout
+mkdir -p data/{customers,products,invoices,out}
 
-# Generate starter configs
-invoice init company
-invoice init invoice
+# Your sender data (keep bank details in company.local.yaml, not here)
+docker run --rm -v "$PWD/data:/data" \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  init company
 
-# Edit company.yaml and invoice.yaml with your data, then:
-invoice -company company.yaml invoice.yaml
+# A customer and a product
+docker run --rm -v "$PWD/data:/data" \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  init customer acme     # -> writes acme.yaml, move to customers/
+docker run --rm -v "$PWD/data:/data" \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  init product hosting   # -> writes hosting.yaml, move to products/
+
+# An invoice definition referencing them, then generate
+docker run --rm -v "$PWD/data:/data" \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  init invoice           # -> invoice.yaml, move to invoices/
+docker run --rm -v "$PWD/data:/data" \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  generate /data/invoices/invoice.yaml
 ```
+
+The generated PDF and its snapshot land in `data/out/`:
+
+```
+data/
+├── company.yaml         # your sender data
+├── customers/
+│   └── acme.yaml       # referenced by "customer: acme"
+├── products/
+│   └── hosting.yaml    # referenced by "product: hosting"
+├── invoices/
+│   └── invoice.yaml    # one definition per invoice
+└── out/                # generated PDFs + snapshots
+```
+
+The same commands work with a locally built binary
+(`go build -o invoice ./cmd/invoice`) — the data layout resolves via
+`INVOICE_DATA_DIR` or defaults to `./customers`, `./products`,
+`./invoices` and `out` next to the definition.
 
 ## Installation
 
-```bash
-go install github.com/kiefer-networks/invoice-generator/cmd/invoice@latest
-```
-
-Or build from source:
+Prebuilt binaries for linux/amd64 and linux/arm64 are published on the
+[Releases](../../releases) page, or build from source:
 
 ```bash
-git clone https://github.com/kiefer-networks/invoice-generator.git
-cd invoice-generator
+git clone https://github.com/imp1sh/invoice-generator-containerized.git
+cd invoice-generator-containerized
 go build -o invoice ./cmd/invoice
 ```
 
-Prebuilt binaries for Linux, macOS, and Windows (amd64 + arm64) are
-published on the [Releases](../../releases) page for every tagged
-version, along with checksums and build provenance attestations.
+The container image is built automatically on every push to `main` by
+[.github/workflows/image.yml](.github/workflows/image.yml) and published
+to GHCR — including provenance attestations and SBOMs, verified weekly
+by a Trivy scan (see `image.yml`).
 
 ### Requirements
 
-- **Go 1.26+** to build
-- **Chrome, Chromium, or Edge** (optional) — for HTML template rendering. Falls back to the built-in renderer automatically if none is found.
+- **Linux** (amd64 or arm64). Windows and macOS are not supported.
+- The container image ships its own Chromium and fonts. For the binary
+  only: Chrome/Chromium optional for the HTML renderer, a TTF font pair
+  (e.g. `ttf-liberation`) for the built-in fallback.
 
 ## Usage
 
 ```
-invoice <invoice.yaml|.toml> [flags]     Generate invoice PDF
-invoice quote <quote.yaml|.toml> [flags] Generate quote (Angebot) PDF
-invoice init company [--lang <code>]     Create company config template
-invoice init invoice [--lang <code>]     Create invoice template
-invoice init quote [--lang <code>]       Create quote template
-invoice init paperless                   Create paperless.yaml upload config template
-invoice init template                    Extract HTML template for customization
-invoice version                          Show version
+invoice generate <invoice.yaml> [flags] Generate invoice PDF (references resolved)
+invoice <invoice.yaml> [flags]         Generate invoice PDF (shorthand)
+invoice quote <quote.yaml> [flags]      Generate quote (Angebot) PDF
+invoice run-due [flags]                 Generate due recurring invoices
+invoice init company [--lang <code>]    Create company config template
+invoice init invoice [--lang <code>]    Create invoice definition template
+invoice init quote [--lang <code>]      Create quote template
+invoice init customer [name]            Create a customer file template
+invoice init product [name]             Create a product file template
+invoice init paperless                  Create paperless.yaml upload config template
+invoice init template                   Extract HTML template for customization
+invoice version                         Show version
 invoice help                             Show this help
 ```
 
-### Flags
+Run `invoice help` for the full flag reference including the
+`INVOICE_*` environment variables.
 
-| Flag | Description |
-|------|-------------|
-| `-company <path>` | Load separate company config file |
-| `-o <path>` | Output PDF path (default: `<YYYYMMDD>; <company>; Rechnung <nr>.pdf` / `... Angebot <nr>.pdf`, generation date) |
-| `-zugferd` | Embed ZUGFeRD/Factur-X XML (BASIC profile) — invoices only |
-| `-lang <code>` | Override language (`de`, `en`, `fr`, `es`, `it`, `nl`, `pt`) |
-| `-html` | Also save the rendered HTML file |
-| `-t <path>` | Use custom HTML template |
-| `-fpdf` | Force built-in renderer (no Chrome needed) |
-| `-paperless` | Upload the generated PDF to Paperless-ngx |
-| `-paperless-config <path>` | Paperless config file (default: `paperless.yaml` next to `-company`, or the document) |
+## Configuration: the data volume
 
-### Environment variables
+All data lives in one directory (mounted at `/data` in the container,
+`INVOICE_DATA_DIR` or the current directory locally). Every part can be
+overridden individually: `INVOICE_COMPANY`, `INVOICE_CUSTOMERS_DIR`,
+`INVOICE_PRODUCTS_DIR`, `INVOICE_INVOICES_DIR`, `INVOICE_OUT_DIR`.
 
-| Variable | Purpose |
-|----------|---------|
-| `INVOICE_CHROME` | Path to a specific Chrome/Chromium/Edge binary |
-| `INVOICE_FONT_REGULAR` | Path to a TTF font for the built-in renderer |
-| `INVOICE_FONT_BOLD` | Path to the matching bold TTF font |
-
-### Examples
-
-```bash
-# Basic invoice
-invoice invoice.yaml
-
-# A quote / Angebot instead of an invoice
-invoice quote quote.yaml
-
-# With separate company config
-invoice -company company.yaml invoice.yaml
-
-# With e-invoice (ZUGFeRD/Factur-X)
-invoice -zugferd -company company.yaml invoice.yaml
-
-# Export HTML alongside PDF
-invoice -html -company company.yaml invoice.yaml
-
-# Use a custom template
-invoice -t custom.html -company company.yaml invoice.yaml
-
-# Upload to Paperless-ngx after generating
-invoice -paperless -company company.yaml invoice.yaml
-
-# Generate English templates
-invoice init company --lang en
-invoice init invoice --lang en
-invoice init quote --lang en
-```
-
-## Configuration
-
-Split your data into two files: a **company config** (reused across all
-invoices/quotes) and a **document file** (per invoice or quote). All
-field names are English, independent of the `language` used to render
-the document (`de`, `en`, `fr`, `es`, `it`, `nl`, `pt`).
-
-Unknown keys are an error, so a typo or a key of the pre-1.1 German
-schema (`mwst:`, `positionen:`, ...) stops the run instead of silently
-dropping data such as the VAT. Relative `logo` and `font` paths resolve
-against the file that sets them.
+Unknown keys are an error everywhere, so a typo or a stray old key
+stops the run instead of silently dropping data such as the VAT.
+Relative `logo` and `font` paths resolve against the file that sets
+them. `*.local.yaml` siblings override their base file key by key —
+the mechanism for keeping real bank data out of version control.
 
 ### Company config (`company.yaml`)
 
@@ -156,12 +151,10 @@ company:
   city: "Berlin"
   country: "DE"
   email: "info@mycompany.de"
-  phone: "+49 30 12345678"
   vat_id: "DE123456789"
   bank:
     name: "Sample Bank"
     iban: "DE89 3704 0044 0532 0130 00"
-    bic: "COBADEFFXXX"
 
 vat:
   liable: true
@@ -171,94 +164,172 @@ payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
 ```
 
-### Invoice file (`invoice.yaml`)
+### Customer files (`customers/<name>.yaml`)
+
+One file per customer; the file name (without extension) is the
+reference used in invoice definitions.
 
 ```yaml
-customer:
-  name: "Client GmbH"
-  contact: "Jane Doe"
-  email: "jane@client.de"
-  address: "Client Road 42"
-  zip: "54321"
-  city: "Munich"
-  country: "DE"
-  vat_id: "DE987654321"
+name: "Client GmbH"
+contact: "Jane Doe"            # optional
+email: "jane@client.de"
+address: "Client Road 42"
+zip: "54321"
+city: "Munich"
+country: "DE"
+vat_id: "DE987654321"          # required for reverse charge
+```
+
+### Product files (`products/<product>.yaml`)
+
+One file per catalog entry: the reusable part of an invoice position.
+The price lives here, so a price change applies to future invoices —
+past invoices stay reproducible through their snapshots.
+
+```yaml
+description: "Managed Hosting"
+details: "Updates, monitoring, backup"  # default sub-line, optional
+unit: "month"
+price: 89.00
+```
+
+### Invoice definitions (`invoices/<name>.yaml`)
+
+A definition references the customer and the products; only the
+per-invoice data — quantity, an optional comment and the invoice
+header — is written here:
+
+```yaml
+customer: acme                      # -> customers/acme.yaml
 
 invoice:
-  number: 2026-001
-  date: "01.03.2026"
-  due_date: "15.03.2026"
+  number: 2026-001                  # required for manual generation
+  date: "2026-03-01"
+  due_days: 14                      # due_date = date + 14
   status: "SENT"
 
 items:
-  - description: "Web Development"
-    details: "Landing page development"
-    quantity: 10
-    unit: "hours"
-    price: 85.00
-
-  - description: "Server Maintenance"
+  - product: hosting                # -> products/hosting.yaml
     quantity: 1
-    unit: "flat"
-    price: 150.00
+    comment: "January 2026"         # optional sub-line, replaces the
+                                    # product's default details
+  - product: consulting
+    quantity: 2.5
+    price: 95.00                    # optional: overrides the product price
 
 notes: "Thank you for your business."
 ```
 
-### Quote file (`quote.yaml`)
-
-A quote uses the same schema, but `valid_until` replaces `due_date`,
-and `-zugferd` is not available (e-invoicing applies to actual
-invoices only):
-
-```yaml
-invoice:
-  number: A-2026-001
-  date: "01.03.2026"
-  valid_until: "31.03.2026"
-```
-
-```bash
-invoice quote -company company.yaml quote.yaml
-```
+Items may also be written inline (`description`, `quantity`, `unit`,
+`price` directly) — that is what the resolved snapshots use, and it is
+still accepted for one-off positions. Quotes (`invoice quote`) use the
+same references with `valid_until` instead of `due_date`.
 
 ### Reverse charge
 
-For a B2B supply to a company in another EU country (for example app
-sales to Google Commerce Limited, Ireland), set in the invoice file:
+For a B2B supply to a company in another EU country, set in the
+definition:
 
 ```yaml
 vat:
   reverse_charge: true
-customer:
-  vat_id: "IE9825613N"   # required
 ```
 
-The invoice then charges no VAT and prints "Steuerschuldnerschaft des
-Leistungsempfängers" (or the equivalent in the invoice language; a
-`notice:` replaces it). `-zugferd` writes VAT category AE.
+The customer file must then contain its `vat_id`. The invoice charges
+no VAT and prints the § 14a UStG note (or the equivalent in the invoice
+language; a `notice:` replaces it). `-zugferd` writes VAT category AE.
 
-## Local Config Overrides
+### E-invoice (ZUGFeRD / Factur-X)
 
-Commit a safe, sample `company.yaml` to version control, and keep your
-**real** bank details, tax IDs, and address in a sibling
-`company.local.yaml` (or `.toml`) with the same keys — it is picked up
-automatically and its values take precedence over the tracked file:
+Set `zugferd: true` in the definition — or pass `-zugferd` — to embed
+the EN 16931 e-invoice XML (BASIC profile) into the PDF. The flag is
+kept in the resolved snapshot, so the e-invoice is part of the
+reproducible invoice. Quotes cannot carry an e-invoice.
 
+### Resolved snapshots (reproducibility)
+
+Every generation writes `<PDF name>.yaml` next to the PDF in `out/`:
+the complete, fully inlined invoice — company, customer, items, prices,
+number, dates, e-invoice flag and, for recurring invoices, the
+billing-period provenance. Re-render an invoice exactly as it was
+generated, even after customer or product files have changed:
+
+```bash
+invoice generate "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
 ```
-company.yaml         # tracked, safe sample data
-company.local.yaml    # gitignored, your real data — created by you
+
+The snapshots are also the archive used for automatic numbering and
+recurring-invoice idempotency — do not delete them.
+
+## Recurring invoices
+
+Add a `schedule:` block to a definition to make it recurring:
+
+```yaml
+customer: acme
+invoice:
+  due_days: 14
+items:
+  - product: hosting
+schedule:
+  every: month        # day | week | month | quarter | year
+  on: 1               # day of month (weekday for week, e.g. mon or 3)
+  start: "2026-01-01"  # optional: first period to invoice
+  end: "2027-12-31"    # optional: last period to invoice
+  id: acme-hosting     # optional: stable identity across file renames
 ```
 
-The override keeps the extension of its base file: `company.local.yaml`
-next to `company.yaml`, `company.local.toml` next to `company.toml`.
+`invoice run-due` scans the definitions directory and generates every
+period that is due — oldest first, dated on the period's scheduled day,
+numbered `YYYY-NNN` with the next free number of that year from the
+archive:
 
-`*.local.yaml`, `*.local.yml`, and `*.local.toml` are excluded via
-`.gitignore` by default (and `invoice init company` adds the pattern to
-an existing `.gitignore` automatically if it isn't there yet). This
-applies to any config file, not just `company.yaml` — `invoice.local.yaml`
-next to `invoice.yaml`, or `paperless.local.yaml` next to `paperless.yaml`,
-work the same way.
+- `every: month, on: 1` → an invoice on the 1st of every month;
+  `on: 31` clamps to the last day of shorter months
+- `every: week, on: mon` → every Monday (ISO week periods)
+- `every: quarter` → on the 1st of January, April, July, October
+- `every: year` → on the month/day of `start` (default 1 January)
+- Without `start`, the first run invoices only the current period —
+  set `start` to back-fill missed periods after an outage
+- A period with a snapshot is never invoiced twice; a manually
+  generated invoice of a scheduled definition is marked with its period
+- `--dry-run` prints what would be generated without writing anything
+
+`on` must not be set for `every: day` and `every: year` (for the
+latter, the date comes from `start`). Do not rename a recurring
+definition without setting a stable `id:` — the file name is the default
+identity, and a changed identity re-invoices every past period.
+
+### Kubernetes
+
+One daily CronJob covers all recurring invoices
+([k8s/cronjob.yaml](k8s/cronjob.yaml)); run one-shot generations with
+[k8s/job.yaml](k8s/job.yaml). Both mount the data volume
+([k8s/pvc.yaml](k8s/pvc.yaml)) at `/data`, run as non-root with a
+read-only root filesystem, and keep Chrome's temporary files on an
+`emptyDir` at `/tmp`.
+
+```bash
+kubectl apply -f k8s/pvc.yaml
+# populate /data (company, customers, products, invoices) once — e.g.:
+kubectl run invoice-shell --rm -it --image=ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  --overrides='{"spec":{"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"invoice-data"}}],"containers":[{"name":"invoice","volumeMounts":[{"name":"data","mountPath":"/data"}]}]}}' -- sh
+kubectl apply -f k8s/cronjob.yaml
+kubectl apply -f k8s/job.yaml      # one-shot: dry-run the due engine
+kubectl logs -f job.batch/invoice-generate
+```
+
+The container image is rebuilt on every push to `main` and weekly;
+`imagePullPolicy: Always` picks up the latest build at the next job.
+
+## Paperless-ngx Upload
+
+Automatically archive every generated PDF in
+[Paperless-ngx](https://docs.paperless-ngx.com/): put a `paperless.yaml`
+(url, api_key, tags) next to `company.yaml` on the data volume and pass
+`-paperless`. The API key can live in a gitignored
+`paperless.local.yaml` next to it. A failed upload is a warning — the
+PDF is always kept locally.
 
 ## Custom Templates
 
@@ -266,84 +337,15 @@ Extract the built-in HTML template and customize it:
 
 ```bash
 invoice init template
-# Edit template.html — change colors, fonts, layout
-invoice -t template.html -company company.yaml invoice.yaml
+# edit template.html — change colors, fonts, layout
+invoice generate -t template.html /data/invoices/invoice.yaml
 ```
 
-The template uses Go's `html/template` syntax (config values are HTML-escaped automatically) with CSS custom properties for easy theming. All data is pre-formatted — the template only needs to place values, no logic required.
-
-Note: the repeating per-page footer (company/bank details, page numbers) is rendered by Chrome's native print header/footer mechanism, not baked into this template's HTML — it only appears in the generated PDF, not in a `-html` export or when previewing `template.html` directly in a browser.
-
-To customize that footer, add `{{define "footer"}}...{{end}}` to your
-HTML template. It receives the same formatted data as the body (for example,
-`{{.CompanyName}}` and `{{.BankIBAN}}`). Use inline styles because Chrome
-prints the footer in a separate context. Templates without this definition
-keep the default footer. This applies to the HTML renderer; `-fpdf` uses
-the built-in PDF layout. `-zugferd` preserves whichever renderer was selected
-and embeds the electronic invoice after rendering.
-
-## Paperless-ngx Upload
-
-Automatically archive every generated PDF in [Paperless-ngx](https://docs.paperless-ngx.com/):
-
-```bash
-invoice init paperless
-# edit paperless.yaml — url, api_key, tags
-invoice -paperless -company company.yaml invoice.yaml
-```
-
-`paperless.yaml`:
-
-```yaml
-url: "https://paperless.example.com"
-api_key: "your-paperless-api-key"
-tags:
-  - "Invoices"
-```
-
-- Tags are matched by name and created automatically in Paperless if
-  they don't exist yet.
-- The document title is the generated PDF's filename (without
-  extension).
-- Like `company.yaml`, the API key can be kept out of version control
-  in a gitignored `paperless.local.yaml` sitting next to it — see
-  [Local Config Overrides](#local-config-overrides).
-- By default `paperless.yaml` is looked up next to the `-company` file
-  (or next to the document, if `-company` isn't used); override the
-  location with `-paperless-config <path>`.
-- A failed upload only prints a warning — the PDF is generated and
-  saved locally regardless of whether the upload succeeds.
-
-## E-Invoicing (ZUGFeRD / Factur-X)
-
-Generate EN 16931 compliant electronic invoices:
-
-```bash
-invoice -zugferd -company company.yaml invoice.yaml
-```
-
-This creates:
-- A PDF with the Factur-X XML embedded as an attachment
-- A standalone `_factur-x.xml` file (CII XML, BASIC profile)
-
-ZUGFeRD does not change the visual renderer: custom HTML templates continue
-to be used. If Chrome is unavailable, or `-fpdf` is specified, the built-in
-renderer creates the PDF. Either way the same XML is embedded after rendering.
-The standalone XML is saved only once the PDF was created.
-
-The XML is checked against the EN 16931 rules that config data can break:
-`-zugferd` requires `company.vat_id` (BR-CO-26), `invoice.due_date` or
-`payment_terms` (BR-CO-25), and non-negative item prices (BR-27; write a
-credit line as a negative quantity). The BIC is printed on the PDF but not
-written to the XML, because the BASIC profile has no element for it.
-
-The PDF itself is not converted to PDF/A-3 and carries no Factur-X XMP
-metadata. Receivers that read the embedded or standalone XML process the
-invoice; validators that check the hybrid PDF format reject it.
-
-Mandatory in Germany: reception since 2025, sending B2B from 2027–2028.
-
-Quotes are not e-invoices and cannot be generated with `-zugferd`.
+The template uses Go's `html/template` syntax with CSS custom properties
+for easy theming. A `template.html` next to the definition is picked up
+automatically. The repeating per-page footer is rendered by Chromium's
+native print mechanism; add a `{{define "footer"}}...{{end}}` to your
+template to customize it.
 
 ## Supported Languages
 
@@ -351,11 +353,11 @@ Quotes are not e-invoices and cannot be generated with `-zugferd`.
 |------|----------|
 | `de` | Deutsch |
 | `en` | English |
-| `fr` | Fran&ccedil;ais |
-| `es` | Espa&ntilde;ol |
+| `fr` | Français |
+| `es` | Español |
 | `it` | Italiano |
 | `nl` | Nederlands |
-| `pt` | Portugu&ecirc;s |
+| `pt` | Português |
 
 ## Formatting Overrides
 
@@ -373,49 +375,57 @@ format:
 ## Project Structure
 
 ```
-cmd/invoice/          CLI entry point, flag parsing, help/init templates
-internal/config/      Config schema, YAML/TOML loading, merging, local overrides
+cmd/invoice/          CLI entry point: generate, quote, run-due, init
+internal/config/      Schema, loading, reference resolution, schedules
 internal/locale/      Language labels, number/currency/date formatting
-internal/render/      HTML template rendering + headless Chrome → PDF
-internal/pdfgen/      Built-in fpdf renderer (Chrome-free fallback)
+internal/render/      HTML template rendering + headless Chromium → PDF
+internal/pdfgen/      Built-in fpdf renderer (Chromium-free fallback)
 internal/zugferd/     Factur-X / ZUGFeRD CII XML generation
 internal/pdfattach/   Embeds the Factur-X XML into the rendered PDF
 internal/paperless/   Paperless-ngx REST API upload
+Dockerfile            Alpine + Chromium + the static binary
+k8s/                  PVC, daily run-due CronJob, one-shot Job
+.github/workflows/    CI, security scans, GHCR image build
 ```
 
 Each package has its own test suite (`go test ./...`); `cmd/invoice`
-carries end-to-end tests that build and exercise the real binary.
+carries end-to-end tests that build and exercise the real binary,
+including the data-volume and run-due workflows.
 
 ## Security & Privacy
 
 This is a local-first, offline-by-default tool — it never phones home,
 and the only network request it ever makes is the explicit, opt-in
 `-paperless` upload. See [SECURITY.md](SECURITY.md) for the full
-policy and hardening details. In short:
+policy. In short:
 
-- Generated PDFs/HTML/XML (which contain customer and bank data) are
-  written with owner-only file permissions where the OS supports it.
+- Generated PDFs/HTML/XML/snapshots (which contain customer and bank
+  data) are written with owner-only file permissions.
 - Config files are size-limited to guard against malicious/huge input.
-- Filenames derived from config data are sanitized against path traversal.
-- Headless Chrome runs with a timeout, an isolated temp profile, and a
-  sandbox that is only relaxed when unavoidable (running as root in a
-  container).
-- `-paperless` only talks to the Paperless-ngx URL you configure, warns
-  if that URL is plain HTTP, and never runs unless the flag is passed.
+- Customer and product references are sanitized against path
+  traversal; they resolve only inside the data directory.
+- Headless Chromium runs with a timeout, an isolated temp profile, and
+  a sandbox that is only relaxed when unavoidable (running as root in a
+  container) — the container runs as a non-root user, so the sandbox
+  stays on.
+- The container image contains no business data; the fork and its
+  GHCR images are public, so customers, products and invoices live on
+  the mounted volume only.
 - Dependencies are continuously scanned via Dependabot, `govulncheck`,
-  and CodeQL.
+  CodeQL and gitleaks; the published image is scanned weekly by Trivy
+  (fails on fixed CRITICAL findings).
 
 ## Contributing / CI
 
 Every push and pull request runs: `gofmt`, `go vet`, a `go mod tidy`
-and `go mod verify` check, `golangci-lint`, `actionlint` and `shellcheck`,
-the full test suite (with the race detector) on Linux/macOS/Windows with
-the current Go release plus the previous one on Linux, a GoReleaser
-snapshot build of every release target (linux/darwin/windows ×
-amd64/arm64, with archives, checksums and SBOMs), a dependency-freshness
-gate, CodeQL, gitleaks and `govulncheck`. Tagged releases (`vX.Y.Z`) are
-built and published automatically via GoReleaser, with checksums, SBOMs
-and build provenance attestations.
+and `go mod verify` check, `golangci-lint`, `actionlint` and
+`shellcheck`, the full test suite with the race detector on Linux (two
+Go releases), a GoReleaser snapshot build, a dependency-freshness
+gate, CodeQL, gitleaks and `govulncheck`. Pushes to `main` and weekly
+schedule builds build the multi-arch container image and push it to
+GHCR with provenance attestations, SBOMs and a Trivy scan. Tagged
+releases (`vX.Y.Z`) publish linux binaries via GoReleaser, with
+checksums, SBOMs and build provenance attestations.
 
 ## License
 

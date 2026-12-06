@@ -1,0 +1,24 @@
+# Keep the image free of business data: customers, products, invoices
+# and generated output live on the mounted /data volume, never in the
+# image or the repo (the fork is public — customer data must not leak
+# into the registry).
+.git
+.github
+.gitleaksignore
+.golangci.yml
+.goreleaser.yaml
+data/
+out/
+*.local.yaml
+*.local.yml
+*.local.toml
+*.pdf
+*.xml
+template.html
+company.yaml
+invoice.yaml
+paperless.yaml
+coverage.out
+dist/
+bin/
+build/

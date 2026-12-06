@@ -36,6 +36,10 @@ logo.png
 logo.jpg
 logo.jpeg
 
+# Local data volume used for manual testing (never commit business
+# data — the fork is public).
+/data/
+
 # AI
 .claude/
 .cursor/

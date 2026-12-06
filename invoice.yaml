@@ -1,43 +1,38 @@
-customer:
-  name: "Acme Corp"
-  contact: "Jane Smith"
-  email: "jane.smith@acme.example"
-  address: "Innovation Drive 7"
-  zip: "80331"
-  city: "Munich"
-  country: "DE"
-  country_name: "Germany"
-  vat_id: "DE987654321"
+# Invoice definition — reference-based workflow.
+# Usage: invoice generate invoice.yaml
+#
+# customer: acme    -> customers/acme.yaml   (name + address)
+# product: hosting  -> products/hosting.yaml (description, unit, price)
+#
+# Move this file into the invoices/ directory of your data volume
+# (in the container: /data/invoices/) and generate with:
+#   invoice generate /data/invoices/invoice.yaml
+
+customer: acme
 
 invoice:
   number: 2026-001
-  date: "01.03.2026"
-  due_date: "15.03.2026"
-  status: "SENT"
+  date: "2026-03-01"
+  due_days: 14
+  # status: "SENT"
 
 items:
-  - description: "Server security audit and hardening"
-    details: "Analysis of attack vectors, patching vulnerabilities, configuring firewall rules"
-    quantity: 3.5
-    unit: "hours"
-    price: 95.00
+  - product: hosting
+    quantity: 1
+    comment: "January 2026"
+  - product: consulting
+    quantity: 2.5
+    # price: 95.00   # optional: overrides the product's unit price
 
-  - description: "System updates and maintenance"
-    details: "OS updates, Docker environment maintenance, service restarts"
-    quantity: 1.5
-    unit: "hours"
-    price: 95.00
+# Recurring invoice (Kubernetes CronJob runs "invoice run-due" daily):
+# schedule:
+#   every: month        # day | week | month | quarter | year
+#   on: 1               # day of month (weekday for week)
+#   start: "2026-01-01" # optional: first period
+#   end: "2027-12-31"   # optional: last period
+#   id: acme-hosting     # optional: stable identity across renames
 
-  - description: "Intrusion detection setup"
-    details: "Installation and configuration of CrowdSec and Fail2Ban"
-    quantity: 2.0
-    unit: "hours"
-    price: 95.00
-
-  - description: "Cloud platform migration"
-    details: "Nextcloud upgrade and data migration to new infrastructure"
-    quantity: 4.0
-    unit: "hours"
-    price: 95.00
+# Embed the ZUGFeRD/Factur-X e-invoice XML (BASIC profile):
+# zugferd: true
 
 notes: "Thank you for your business."

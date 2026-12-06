@@ -463,6 +463,8 @@ var fontCandidates = []struct{ regular, bold string }{
 	{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"},
 	{"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
 	{"/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"},
+	// Alpine Linux (ttf-liberation package)
+	{"/usr/share/fonts/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
 	// macOS
 	{"/Library/Fonts/Arial.ttf", "/Library/Fonts/Arial Bold.ttf"},
 	{"/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Supplemental/Arial Bold.ttf"},

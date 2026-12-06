@@ -459,7 +459,7 @@ func handleGenerate(docType config.DocType, args []string) {
 		fmt.Printf("Using local override:  %s\n", overridePath)
 	}
 
-	if err := prepareDefinition(cfg, docType, configPath, dirs); err != nil {
+	if err := prepareDefinition(cfg, docType); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -523,7 +523,7 @@ func handleGenerate(docType config.DocType, args []string) {
 // prepareDefinition validates the schedule of a loaded definition
 // before anything else happens: a recurring definition that cannot be
 // interpreted must fail the run instead of silently skipping invoices.
-func prepareDefinition(cfg *config.Config, docType config.DocType, configPath string, dirs DataDirs) error {
+func prepareDefinition(cfg *config.Config, docType config.DocType) error {
 	if cfg.Schedule == nil {
 		return nil
 	}

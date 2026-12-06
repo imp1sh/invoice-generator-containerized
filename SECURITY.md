@@ -53,15 +53,23 @@ trusted input by design — it is your own invoice data).
   (e.g. YAML "billion laughs" style expansion).
 - Filenames derived from config data (the invoice number) are sanitized
   against path traversal.
+- Customer and product references are validated against path traversal
+  (`..`, absolute paths) and resolve only inside the data directory —
+  a malicious config file cannot read arbitrary files into an invoice.
 - Generated files that contain personal or financial data (PDF, HTML,
-  ZUGFeRD XML) are written with owner-only permissions (`0600`) where the
-  OS honors POSIX permission bits.
+  ZUGFeRD XML, resolved snapshots) are written with owner-only
+  permissions (`0600`) where the OS honors POSIX permission bits.
 - Headless Chrome is invoked with a bounded timeout, an isolated
   temporary profile directory, and its sandbox is only relaxed when
   already running as root (a container-only, already-reduced trust
-  boundary) — never by default.
+  boundary) — never by default. The published container image runs as
+  a dedicated non-root user, so the sandbox stays on, and is built
+  without any business data: customers, products and invoice
+  definitions live only on the mounted data volume.
 - Dependencies are scanned continuously via Dependabot, `govulncheck`,
-  and CodeQL (see `.github/workflows/security.yml`).
+  and CodeQL (see `.github/workflows/security.yml`); the published
+  image is scanned by Trivy on every build and weekly
+  (see `.github/workflows/image.yml`).
 - `-paperless` only ever contacts the URL in your own `paperless.yaml`/
   `paperless.local.yaml` — never a default or third-party endpoint — and
   warns to stderr if that URL is plain HTTP (other than localhost),

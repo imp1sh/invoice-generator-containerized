@@ -1,5 +1,7 @@
 # Company config
-# Usage: invoice -company company.yaml invoice.yaml
+# Usage: invoice generate -company company.yaml invoice.yaml
+# In the container it lives at /data/company.yaml and is found
+# automatically via INVOICE_DATA_DIR.
 
 logo: "./logo.svg"
 

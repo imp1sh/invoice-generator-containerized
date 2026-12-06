@@ -1,0 +1,70 @@
+# The recurring-invoice engine: one CronJob, daily. Every invoice
+# definition in /data/invoices with a `schedule:` block is generated
+# when its period is due; definitions without a schedule are ignored.
+# Reruns and retries are idempotent — a period with a snapshot in
+# /data/out is never invoiced twice.
+#
+# Schedule: daily at 06:00 local to the node / TZ set in the image.
+# A missed day catches up on the next run: all periods whose scheduled
+# day has passed and that have no snapshot yet are generated, oldest
+# first, dated on their scheduled day.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: invoice-run-due
+spec:
+  schedule: "0 6 * * *"
+  # Do not start overlapping runs; the job is idempotent anyway, but
+  # a long-running day should not double up with the next one.
+  concurrencyPolicy: Forbid
+  # Keep the last few jobs for troubleshooting; they carry the
+  # generated-invoice logs.
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # A run that hangs must not block the schedule.
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            # PVCs are usually root-owned: fsGroup makes the data volume
+            # writable by the invoice user.
+            fsGroup: 1000
+            runAsUserChangePolicy: Never # K8s >= 1.23; harmless on older
+          containers:
+            - name: invoice
+              image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+              imagePullPolicy: Always
+              args: ["run-due"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  # Chrome profiles, fontconfig caches, staging files.
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: invoice-data
+            - name: tmp
+              emptyDir: {}
