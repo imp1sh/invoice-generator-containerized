@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -38,6 +39,19 @@ type Config struct {
 	PayMethod  string    `yaml:"payment_method" toml:"payment_method"`
 	Font       FontCfg   `yaml:"font" toml:"font"`
 	Formatting FmtCfg    `yaml:"format" toml:"format"`
+	// Schedule marks an invoice definition as recurring: `invoice run-due`
+	// generates an invoice for every interval period that is due. Nil on
+	// one-shot definitions and resolved snapshots.
+	Schedule *Schedule `yaml:"schedule,omitempty" toml:"schedule"`
+	// Recurring records which recurring definition and billing period a
+	// generated invoice belongs to. run-due writes it so a rerun never
+	// invoices the same period twice.
+	Recurring *Recurring `yaml:"recurring,omitempty" toml:"recurring"`
+	// Zugferd embeds the ZUGFeRD/Factur-X e-invoice XML into the PDF —
+	// the config-file equivalent of the -zugferd flag. Keeping it in the
+	// definition (and the resolved snapshot) makes an invoice reproducible
+	// including its e-invoice.
+	Zugferd bool `yaml:"zugferd,omitempty" toml:"zugferd"`
 }
 
 type Company struct {
@@ -66,6 +80,12 @@ type BankInfo struct {
 }
 
 type Customer struct {
+	// Ref names the customer file this invoice is for:
+	// "customer: acme" loads customers/acme.yaml. Set by the YAML
+	// unmarshaler for scalar values; resolve() replaces it with the
+	// file's data. Never marshalled — resolved snapshots inline the data.
+	Ref string `yaml:"-" toml:"-"`
+
 	Name        string `yaml:"name" toml:"name"`
 	Contact     string `yaml:"contact" toml:"contact"`
 	Email       string `yaml:"email" toml:"email"`
@@ -77,6 +97,58 @@ type Customer struct {
 	VatID       string `yaml:"vat_id" toml:"vat_id"`
 }
 
+// UnmarshalYAML accepts either a customer file reference (a scalar, e.g.
+// "customer: acme") or the inline address mapping. A custom unmarshaler
+// is required for the scalar form; the mapping form must behave exactly
+// like a plain struct decode, including strict unknown-key rejection:
+// yaml.v3's KnownFields does not reach into custom unmarshalers, so the
+// unknown keys of the mapping are checked here against the struct's own
+// yaml tags — a typo like "nane:" must stay an error, not silently drop
+// the customer's name from the invoice.
+func (c *Customer) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Tag == "!!null" {
+			return nil // "customer:" with no value — validation reports it
+		}
+		c.Ref = node.Value
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("customer must be a file reference (a name) or a mapping with the address data (line %d)", node.Line)
+	}
+	if err := checkKnownKeys(node, customerYAMLKeys()); err != nil {
+		return err
+	}
+	type alias Customer // no methods: decodes the fields without recursing
+	return node.Decode((*alias)(c))
+}
+
+// checkKnownKeys verifies that every key of the mapping node is listed
+// in valid, so unknown keys fail with a line number even though they are
+// decoded through a custom unmarshaler.
+func checkKnownKeys(node *yaml.Node, valid map[string]bool) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if key.Kind == yaml.ScalarNode && !valid[key.Value] {
+			return fmt.Errorf("unknown key %q in mapping (line %d)", key.Value, key.Line)
+		}
+	}
+	return nil
+}
+
+// customerYAMLKeys lists the yaml keys the Customer mapping accepts.
+func customerYAMLKeys() map[string]bool {
+	keys := map[string]bool{}
+	t := reflect.TypeOf(Customer{})
+	for i := 0; i < t.NumField(); i++ {
+		tag := t.Field(i).Tag.Get("yaml")
+		if name, _, _ := strings.Cut(tag, ","); name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
 type InvInfo struct {
 	Number  DocNumber `yaml:"number" toml:"number"`
 	Date    string    `yaml:"date" toml:"date"`
@@ -85,6 +157,9 @@ type InvInfo struct {
 	// ValidUntil is used for quotes ("Angebot") instead of DueDate — the
 	// offer's expiry date rather than a payment due date.
 	ValidUntil string `yaml:"valid_until" toml:"valid_until"`
+	// DueDays derives due_date = date + N days when due_date is not set
+	// explicitly. Kept in the resolved snapshot as provenance.
+	DueDays int `yaml:"due_days,omitempty" toml:"due_days"`
 }
 
 // DocNumber is an invoice/quote number kept exactly as written. A plain
@@ -132,6 +207,13 @@ type Item struct {
 	Quantity    float64 `yaml:"quantity" toml:"quantity"`
 	Unit        string  `yaml:"unit" toml:"unit"`
 	Price       float64 `yaml:"price" toml:"price"`
+	// Product references products/<product>.yaml instead of inlining
+	// description, unit and price. Filled in by Resolve.
+	Product string `yaml:"product,omitempty" toml:"product"`
+	// Comment is the per-invoice sub-line for a product item. It replaces
+	// the product's default details, e.g. "January 2026" under
+	// "Managed Hosting".
+	Comment string `yaml:"comment,omitempty" toml:"comment"`
 }
 
 type FontCfg struct {

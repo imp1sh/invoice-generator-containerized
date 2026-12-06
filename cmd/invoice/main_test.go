@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,9 +70,16 @@ func mustGetwd() string {
 }
 
 func run(t *testing.T, dir string, args ...string) (stdout, stderr string, exitCode int) {
+	return runEnv(t, dir, nil, args...)
+}
+
+// runEnv runs the CLI with additional environment variables on top of
+// the test process environment.
+func runEnv(t *testing.T, dir string, env []string, args ...string) (stdout, stderr string, exitCode int) {
 	t.Helper()
 	cmd := exec.Command(binPath, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
@@ -426,8 +434,9 @@ func TestCLIChromeFailureIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// company.yaml, invoice.yaml, .gitignore (from init) and the two outputs.
-	if len(entries) != 5 {
+	// company.yaml, invoice.yaml, .gitignore (from init), customers/ and
+	// products/ (scaffolded by init invoice) and the two outputs.
+	if len(entries) != 7 {
 		t.Errorf("failed run left extra files: %v", entries)
 	}
 }
@@ -612,5 +621,313 @@ func TestCLIReverseChargeInvoice(t *testing.T) {
 	}
 	if !strings.Contains(string(html), "Steuerschuldnerschaft des Leistungsempfängers") || strings.Contains(string(html), "Steuer (19%)") {
 		t.Error("reverse charge invoice must carry the note and no VAT")
+	}
+}
+
+// ============================================================
+// Container workflow: data directory, references, run-due
+// ============================================================
+
+// setupDataDir builds the mounted /data volume layout: company.yaml,
+// customers/acme.yaml, products/hosting.yaml and an empty out/.
+func setupDataDir(t *testing.T) (dir, data string) {
+	t.Helper()
+	dir = t.TempDir()
+	data = filepath.Join(dir, "data")
+	for sub := range map[string]struct{}{"customers": {}, "products": {}, "invoices": {}, "out": {}} {
+		if err := os.MkdirAll(filepath.Join(data, sub), 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		"company.yaml": `
+company:
+  name: Test GmbH
+  vat_id: DE123456789
+vat:
+  liable: true
+  rate: 19.0
+`,
+		filepath.Join("customers", "acme.yaml"): `
+name: Acme Corp
+address: Road 1
+zip: "12345"
+city: Munich
+country: DE
+`,
+		filepath.Join("products", "hosting.yaml"): `
+description: Managed Hosting
+details: Updates and monitoring
+unit: month
+price: 89.0
+`,
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(data, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, data
+}
+
+func TestCLIGenerateFromDataDir(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+
+	definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+    comment: "January 2026"
+`
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-03-acme.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// INVOICE_DATA_DIR points at the mounted volume: company, customers,
+	// products and out all resolve below it, like in the container.
+	env := []string{"INVOICE_DATA_DIR=" + data}
+	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code != 0 {
+		t.Fatalf("generate failed: %s / %s", stdout, stderr)
+	}
+
+	matches, _ := filepath.Glob(filepath.Join(data, "out", "*Rechnung*2026-001.pdf"))
+	if len(matches) != 1 {
+		t.Fatalf("expected the PDF in the out dir, found %v", matches)
+	}
+
+	// The resolved snapshot is written next to the PDF and pins the
+	// referenced data: customer inlined, product inlined with the
+	// comment as the details sub-line.
+	snapshots, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
+	if len(snapshots) != 1 {
+		t.Fatalf("expected one snapshot next to the PDF, found %v", snapshots)
+	}
+	snapshot, err := os.ReadFile(snapshots[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"name: Acme Corp", "description: Managed Hosting", "details: January 2026", "due_days: 14"} {
+		if !strings.Contains(string(snapshot), want) {
+			t.Errorf("snapshot lacks %q:\n%s", want, snapshot)
+		}
+	}
+}
+
+func TestCLIGenerateFromSnapshotAfterProductChange(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+
+	definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+`
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-03-acme.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatal(stderr)
+	}
+	snapshots, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
+	if len(snapshots) != 1 {
+		t.Fatalf("snapshot not written: %v", snapshots)
+	}
+
+	// The product price changes; the snapshot must still re-render the
+	// invoice as it was generated, with the original price.
+	if err := os.WriteFile(filepath.Join(data, "products", "hosting.yaml"),
+		[]byte("description: Managed Hosting\nunit: month\nprice: 99.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshotRel, _ := filepath.Rel(dir, snapshots[0])
+	if stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", "-o", filepath.Join(dir, "re-rendered.pdf"), snapshotRel); code != 0 {
+		t.Fatalf("re-render from snapshot failed: %s / %s", stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "re-rendered.pdf")); err != nil {
+		t.Fatalf("re-render did not produce a PDF: %v", err)
+	}
+
+	// The re-render used the pinned price: the fresh snapshot of the
+	// re-render carries 89, not the changed 99.
+	reSnapshot, err := os.ReadFile(filepath.Join(dir, "re-rendered.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reSnapshot), "price: 89") {
+		t.Errorf("re-render must use the pinned product price:\n%s", reSnapshot)
+	}
+}
+
+func TestCLIRunDue(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+
+	// A recurring definition: monthly on the 1st, bounded to three
+	// periods so the test is deterministic regardless of the date.
+	definition := `
+customer: acme
+invoice:
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+schedule:
+  every: month
+  on: 1
+  start: "2026-01-01"
+  end: "2026-03-01"
+`
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-recurring.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+
+	// Dry run: nothing is generated, all three periods are announced.
+	stdout, stderr, code := runEnv(t, dir, env, "run-due", "--dry-run", "-fpdf")
+	if code != 0 {
+		t.Fatalf("run-due dry run failed: %s / %s", stdout, stderr)
+	}
+	for _, want := range []string{"2026-001", "2026-002", "2026-003", "2026-01", "2026-02", "2026-03"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("dry run output lacks %q: %s", want, stdout)
+		}
+	}
+	pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*.pdf"))
+	if len(pdfs) != 0 {
+		t.Fatalf("dry run wrote PDFs: %v", pdfs)
+	}
+
+	// Real run: three invoices, dated on each scheduled day, numbered
+	// in period order.
+	stdout, stderr, code = runEnv(t, dir, env, "run-due", "-fpdf")
+	if code != 0 {
+		t.Fatalf("run-due failed: %s / %s", stdout, stderr)
+	}
+	pdfs, _ = filepath.Glob(filepath.Join(data, "out", "*Rechnung*.pdf"))
+	if len(pdfs) != 3 {
+		t.Fatalf("expected 3 PDFs, found %v (%s)", pdfs, stdout)
+	}
+
+	type snapshot struct {
+		number, date, period string
+	}
+	want := []snapshot{
+		{"2026-001", "2026-01-01", "2026-01"},
+		{"2026-002", "2026-02-01", "2026-02"},
+		{"2026-003", "2026-03-01", "2026-03"},
+	}
+	for _, w := range want {
+		matches, _ := filepath.Glob(filepath.Join(data, "out", fmt.Sprintf("*%s.yaml", w.number)))
+		if len(matches) != 1 {
+			t.Errorf("snapshot %s not found: %v", w.number, matches)
+			continue
+		}
+		content, err := os.ReadFile(matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(content)
+		if !strings.Contains(text, "date: \""+w.date+"\"") {
+			t.Errorf("%s: invoice not dated %s:\n%s", w.number, w.date, text)
+		}
+		if !strings.Contains(text, "period: "+w.period) {
+			t.Errorf("%s: wrong period provenance:\n%s", w.number, text)
+		}
+		if !strings.Contains(text, "due_date: \"2026-01-15\"") && w.number == "2026-001" {
+			t.Errorf("%s: due_days not applied:\n%s", w.number, text)
+		}
+	}
+
+	// Idempotent: a rerun finds nothing to do and writes nothing.
+	stdout, stderr, code = runEnv(t, dir, env, "run-due", "-fpdf")
+	if code != 0 {
+		t.Fatalf("run-due rerun failed: %s / %s", stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Nothing due.") {
+		t.Errorf("rerun must find nothing due: %s", stdout)
+	}
+	pdfs, _ = filepath.Glob(filepath.Join(data, "out", "*Rechnung*.pdf"))
+	if len(pdfs) != 3 {
+		t.Fatalf("rerun generated additional PDFs: %v", pdfs)
+	}
+}
+
+func TestCLIRunDueSkipsManuallyGeneratedPeriod(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+
+	// One recurring definition; the February invoice is generated
+	// manually with an explicit number before run-due ever runs.
+	definition := `
+customer: acme
+invoice:
+  number: 2026-002
+  date: "2026-02-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+schedule:
+  every: month
+  on: 1
+  start: "2026-01-01"
+  end: "2026-03-01"
+`
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-recurring.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+
+	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-recurring.yaml"))
+	if code != 0 {
+		t.Fatalf("manual generate failed: %s / %s", stdout, stderr)
+	}
+	manualSnapshots, _ := filepath.Glob(filepath.Join(data, "out", "*2026-002.yaml"))
+	if len(manualSnapshots) != 1 {
+		t.Fatalf("manual snapshot missing: %v", manualSnapshots)
+	}
+	manualSnapshot, err := os.ReadFile(manualSnapshots[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manualSnapshot), "period: 2026-02") {
+		t.Errorf("manual generate must mark the billing period:\n%s", manualSnapshot)
+	}
+
+	// run-due invoices January and March, but not the manually
+	// generated February. The manual invoice took 2026-002, so the
+	// run-due numbers continue with 2026-003 (January) and
+	// 2026-004 (March).
+	stdout, stderr, code = runEnv(t, dir, env, "run-due", "-fpdf")
+	if code != 0 {
+		t.Fatalf("run-due failed: %s / %s", stdout, stderr)
+	}
+	pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*Rechnung*.pdf"))
+	if len(pdfs) != 3 {
+		t.Fatalf("expected manual + 2 generated PDFs, found %v (%s)", pdfs, stdout)
+	}
+	for _, number := range []string{"2026-003", "2026-004"} {
+		matches, _ := filepath.Glob(filepath.Join(data, "out", fmt.Sprintf("*%s.yaml", number)))
+		if len(matches) != 1 {
+			t.Errorf("snapshot %s missing: %v", number, matches)
+		}
+	}
+	// The manually generated February was not duplicated: the 2026-02
+	// period exists exactly once in the out dir.
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*.yaml"))
+	if len(snaps) != 3 {
+		t.Fatalf("expected exactly 3 snapshots, found %v", snaps)
 	}
 }

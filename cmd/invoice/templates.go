@@ -1,12 +1,18 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
 
 func companyTemplate(lang string) string {
 	return fmt.Sprintf(`# ============================================================
 # Company config (company.yaml)
-# Create once, use with every invoice via -company:
-#   invoice -company company.yaml invoice.yaml
+# Create once, use with every invoice:
+#   invoice generate -company company.yaml invoice.yaml
+# In the container it lives at /data/company.yaml and is found
+# automatically via INVOICE_DATA_DIR.
 #
 # TIP: keep real bank/tax data out of version control by creating a
 # "company.local.yaml" next to this file with the same keys — it is
@@ -73,49 +79,59 @@ payment_method: "Bank transfer"
 `, lang)
 }
 
+// invoiceTemplate is the reference-based invoice definition: the
+// customer and every item are references into the data directory, so
+// an invoice stays fully reproducible — only the references and the
+// resolved snapshot next to the generated PDF pin the actual data.
 func invoiceTemplate(lang string) string {
 	return fmt.Sprintf(`# ============================================================
-# Invoice
-# Usage: invoice invoice.yaml
-# With company data: invoice -company company.yaml invoice.yaml
-# With e-invoice:    invoice -zugferd -company company.yaml invoice.yaml
+# Invoice definition (invoice.yaml)
+# Usage: invoice generate invoice.yaml
+#
+# References: customer -> customers/acme.yaml, product ->
+# products/hosting.yaml (both are created by this init command).
+# In the container the data directory is mounted at /data:
+#   /data/company.yaml     your sender data
+#   /data/customers/*.yaml one file per customer
+#   /data/products/*.yaml  one file per product
+#   /data/invoices/*.yaml  this file — move it there
+#   /data/out/             generated PDFs + resolved snapshots
 # ============================================================
 
 # Language (or set in company.yaml)
 language: "%s"
 
-customer:
-  name: "Sample GmbH"
-  contact: "Jane Doe"
-  email: "jane@sample.de"
-  address: "Client Road 42"
-  zip: "54321"
-  city: "Client City"
-  country: "DE"
-  country_name: "Germany"
-  vat_id: "DE987654321"
+# Customer reference: customers/<name>.yaml holds name and address.
+customer: acme
 
 invoice:
-  number: 2026-001
-  date: "01.03.2026"
-  due_date: "15.03.2026"
+  number: 2026-001           # required for manual generation
+  date: "2026-03-01"
+  due_days: 14                # due_date = date + 14
   # status: "SENT"
 
+# Product references: products/<product>.yaml holds description, unit
+# and unit price; quantity and the optional comment are per invoice.
 items:
-  - description: "Web Development"
-    details: "New landing page development"
-    quantity: 10
-    unit: "hour(s)"
-    price: 85.00
-
-  - description: "Server Maintenance"
-    details: "Monthly maintenance and updates"
+  - product: hosting
     quantity: 1
-    unit: "flat"
-    price: 150.00
+    # comment: "January 2026"   # optional sub-line under the position
+    # price: 89.00               # optional: override the product price
+
+# Embed the ZUGFeRD/Factur-X e-invoice XML (BASIC profile):
+# zugferd: true
+
+# Recurring invoice — a Kubernetes CronJob runs "invoice run-due"
+# daily and this definition is generated every interval:
+# schedule:
+#   every: month           # day | week | month | quarter | year
+#   on: 1                  # day of month (weekday for week)
+#   start: "2026-01-01"    # optional: first period
+#   end: "2027-12-31"      # optional: last period
+#   id: acme-hosting       # optional: stable identity across renames
 
 # Notes (shown at the bottom of the invoice)
-notes: "Thank you for your business."
+# notes: "Thank you for your business."
 `, lang)
 }
 
@@ -123,53 +139,85 @@ func quoteTemplate(lang string) string {
 	return fmt.Sprintf(`# ============================================================
 # Quote / Angebot (non-binding offer)
 # Usage: invoice quote quote.yaml
-# With company data: invoice quote -company company.yaml quote.yaml
 # Note: -zugferd is not available for quotes (e-invoicing applies to
 # actual invoices only).
+#
+# References: customer -> customers/acme.yaml, product ->
+# products/hosting.yaml (both are created by this init command).
 # ============================================================
 
 # Language (or set in company.yaml)
 language: "%s"
 
-customer:
-  name: "Sample GmbH"
-  contact: "Jane Doe"
-  email: "jane@sample.de"
-  address: "Client Road 42"
-  zip: "54321"
-  city: "Client City"
-  country: "DE"
-  country_name: "Germany"
-  vat_id: "DE987654321"
+# Customer reference: customers/<name>.yaml holds name and address.
+customer: acme
 
 invoice:
   number: A-2026-001
-  date: "01.03.2026"
-  valid_until: "31.03.2026"
+  date: "2026-03-01"
+  valid_until: "2026-03-31"
   # status: "DRAFT"
 
+# Product references: products/<product>.yaml holds description, unit
+# and unit price; quantity and the optional comment are per quote.
 items:
-  - description: "Web Development"
-    details: "New landing page development"
-    quantity: 10
-    unit: "hour(s)"
-    price: 85.00
-
-  - description: "Server Maintenance"
-    details: "Monthly maintenance and updates"
+  - product: hosting
     quantity: 1
-    unit: "flat"
-    price: 150.00
+    # comment: "January 2026"   # optional sub-line under the position
+    # price: 89.00               # optional: override the product price
 
 # Notes (shown at the bottom of the quote)
-notes: "This quote is non-binding and valid until the date above."
+# notes: "This quote is non-binding and valid until the date above."
 `, lang)
+}
+
+// customerTemplate is one entry of the customers/ directory: the same
+// keys as the inline customer block, one file per customer. The file
+// name (without extension) is the reference used in the invoice
+// definition ("customer: acme" -> customers/acme.yaml).
+func customerTemplate() string {
+	return `# ============================================================
+# Customer file (customers/<name>.yaml)
+# Referenced from an invoice definition via "customer: <name>" —
+# the file name (without .yaml) is the reference.
+# ============================================================
+
+name: "Sample GmbH"
+contact: "Jane Doe"          # optional contact person
+email: "jane@sample.de"
+address: "Client Road 42"
+zip: "54321"
+city: "Client City"
+country: "DE"
+country_name: "Germany"      # optional: overrides the localized name
+vat_id: "DE987654321"        # required for reverse charge invoices
+`
+
+}
+
+// productTemplate is one entry of the products/ directory: the reusable
+// catalog data of an invoice position. The per-invoice data — quantity
+// and the optional comment — lives in the invoice definition, so a
+// price change here applies to future invoices while past invoices
+// stay reproducible through their resolved snapshots.
+func productTemplate() string {
+	return `# ============================================================
+# Product file (products/<product>.yaml)
+# Referenced from an invoice definition via "product: <product>" —
+# the file name (without .yaml) is the reference.
+# ============================================================
+
+description: "Managed Hosting"
+details: "Managed server, updates, monitoring and backup"   # optional sub-line
+unit: "month"                                                 # e.g. hours, flat, month
+price: 89.00
+`
 }
 
 func paperlessTemplate() string {
 	return `# ============================================================
 # Paperless-ngx upload config (paperless.yaml)
-# Usage: invoice -paperless -company company.yaml invoice.yaml
+# Usage: invoice -paperless generate invoice.yaml
 #
 # TIP: the API key is a real secret. Keep it out of version control by
 # creating a "paperless.local.yaml" next to this file with the same
@@ -185,4 +233,26 @@ api_key: "your-paperless-api-key"
 tags:
   - "Invoices"
 `
+}
+
+// scaffoldReferences creates the sample customer and product files a
+// fresh invoice/quote definition references, so a scaffolded definition
+// generates out of the box. Existing files are never touched.
+func scaffoldReferences(customer, product string) {
+	if err := os.MkdirAll("customers", 0750); err == nil {
+		path := filepath.Join("customers", customer+".yaml")
+		if _, err := os.Stat(path); err != nil {
+			if err := os.WriteFile(path, []byte(customerTemplate()), 0600); err == nil {
+				fmt.Printf("Template created: %s\n", path)
+			}
+		}
+	}
+	if err := os.MkdirAll("products", 0750); err == nil {
+		path := filepath.Join("products", product+".yaml")
+		if _, err := os.Stat(path); err != nil {
+			if err := os.WriteFile(path, []byte(productTemplate()), 0600); err == nil {
+				fmt.Printf("Template created: %s\n", path)
+			}
+		}
+	}
 }
