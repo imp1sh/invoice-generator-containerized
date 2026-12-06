@@ -1,0 +1,100 @@
+# One-shot generation: render a specific invoice definition (or a
+# resolved snapshot from the out volume) once, e.g. for a manual or
+# corrected invoice.
+#
+#   kubectl apply -f job.yaml
+#   kubectl logs -f job.batch/invoice-generate
+#
+# For a different invoice change args, e.g.
+#   ["generate", "/data/invoices/2026-03-acme.yaml"]
+# or run the due engine on demand:
+#   ["run-due"]
+# or dry-run it first:
+#   ["run-due", "--dry-run"]
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: invoice-generate
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: one-shot
+spec:
+  backoffLimit: 1
+  # Remove the finished job automatically; check the logs before it
+  # expires (or raise this).
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # The output volume must be writable by the invoice user.
+        fsGroup: 1000
+      containers:
+        - name: invoice
+          image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+          imagePullPolicy: Always
+          args: ["run-due", "--dry-run"]
+          env:
+            - name: INVOICE_COMPANY
+              value: /data/company.yaml
+            - name: INVOICE_CUSTOMERS_DIR
+              value: /data/customers
+            - name: INVOICE_PRODUCTS_DIR
+              value: /data/products
+            - name: INVOICE_INVOICES_DIR
+              value: /data/invoices
+            - name: INVOICE_OUT_DIR
+              value: /data/out
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: customers
+              mountPath: /data/customers
+              readOnly: true
+            - name: products
+              mountPath: /data/products
+              readOnly: true
+            - name: invoices
+              mountPath: /data/invoices
+              readOnly: true
+            - name: out
+              mountPath: /data/out
+            - name: company
+              mountPath: /data/company.yaml
+              subPath: company.yaml
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: customers
+          persistentVolumeClaim:
+            claimName: invoice-customers
+        - name: products
+          persistentVolumeClaim:
+            claimName: invoice-products
+        - name: invoices
+          persistentVolumeClaim:
+            claimName: invoice-invoices
+        - name: out
+          persistentVolumeClaim:
+            claimName: invoice-out
+        - name: company
+          secret:
+            secretName: invoice-company
+        - name: tmp
+          emptyDir: {}

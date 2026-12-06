@@ -44,8 +44,13 @@ ENV HOME=/tmp \
     INVOICE_FONT_BOLD=/usr/share/fonts/liberation/LiberationSans-Bold.ttf
 
 # The data volume with company.yaml, customers/, products/, invoices/
-# and out/ is mounted here.
-RUN mkdir -p /data && chown invoice:invoice /data
+# and out/ is mounted here. The subdirectories exist in the image and
+# are owned by the invoice user: a fresh named volume mounted over them
+# inherits that ownership (the volume is initialized from the image
+# content), so the generator can write its output without any chown
+# step. An existing root-owned volume still needs a one-time chown.
+RUN mkdir -p /data/customers /data/products /data/invoices /data/out \
+        && chown -R invoice:invoice /data
 USER invoice
 VOLUME ["/tmp"]
 WORKDIR /data

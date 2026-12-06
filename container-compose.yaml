@@ -1,0 +1,93 @@
+# Reference deployment for plain container hosts (Docker/Podman).
+# Kubernetes users: see k8s/ instead — same data layout, real CronJobs.
+#
+# The data layout (dedicated mounts, one volume per category):
+#
+#   customers  one customer file per customer; the FILE NAME without
+#              extension is the reference key: "customer: acme" loads
+#              /data/customers/acme.yaml
+#   products   one product file per product; same key scheme:
+#              "product: hosting" loads /data/products/hosting.yaml
+#   invoices   invoice definitions, including recurring schedules
+#   out        generated PDFs + resolved snapshots (the archive)
+#   company    your sender config as a compose secret from
+#              ./data/company.yaml — it carries your bank details, so
+#              it must never live in the (public) image or repo
+#
+# Fresh named volumes are initialized from the image's /data
+# subdirectories and are writable by the container user (uid 1000) out
+# of the box. A volume that already exists from an older deployment
+# may need a one-time fix of its ownership:
+#
+#   docker compose -f container-compose.yaml run --rm --user 0 \
+#     --entrypoint sh invoice \
+#     -c 'chown -R 1000:1000 /data/customers /data/products /data/invoices /data/out'
+#
+# Everyday operations (one-shot via `docker compose run`, see README):
+#   docker compose -f container-compose.yaml run --rm invoice \
+#     generate /data/invoices/2026-03-acme.yaml
+#   docker compose -f container-compose.yaml run --rm invoice \
+#     run-due --dry-run
+#   docker compose -f container-compose.yaml run --rm invoice \
+#     generate "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
+name: invoice-generator
+
+# Shared service configuration: dedicated mounts and explicit paths —
+# a missing volume or secret is a loud error instead of the generator
+# silently working with wrong data.
+x-invoice: &invoice
+  image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+  user: "1000:1000"
+  read_only: true
+  tmpfs:
+    - /tmp
+  environment:
+    INVOICE_COMPANY: /run/secrets/company.yaml
+    INVOICE_CUSTOMERS_DIR: /data/customers
+    INVOICE_PRODUCTS_DIR: /data/products
+    INVOICE_INVOICES_DIR: /data/invoices
+    INVOICE_OUT_DIR: /data/out
+  volumes:
+    # Read-only reference data: customers and products, one file per
+    # entity, key = file name without extension.
+    - customers:/data/customers
+    - products:/data/products
+    # Invoice definitions (also read-only for the generator).
+    - invoices:/data/invoices
+    # Generated PDFs + resolved snapshots; the only writable mount.
+    - out:/data/out
+  secrets:
+    - source: company
+      target: company.yaml
+
+services:
+  # One-shot and interactive operations; this service is meant for
+  # `docker compose run`, not `docker compose up`. Its default command
+  # prints the help text:
+  #   docker compose -f container-compose.yaml run --rm invoice
+  invoice:
+    <<: *invoice
+    command: ["help"]
+
+  # Poor-man's CronJob: runs the due engine every 24h starting now.
+  # Prefer the Kubernetes CronJob (k8s/dedicated/cronjob.yaml) or a
+  # host crontab for a fixed schedule and catch-up semantics:
+  #   0 6 * * * docker compose -f container-compose.yaml run --rm invoice run-due
+  # Note: in compose, `entrypoint` replaces the image entrypoint — the
+  # loop must be the entrypoint, not the command.
+  invoice-daily:
+    <<: *invoice
+    entrypoint: ["sh", "-c", "while :; do invoice run-due; echo '--- run finished, sleeping 24h ---'; sleep 86400; done"]
+
+volumes:
+  customers:
+  products:
+  invoices:
+  out:
+
+secrets:
+  # Your sender config: keep it in ./data/company.yaml on the host (the
+  # data/ directory is gitignored). See the README for a minimal
+  # company.yaml to copy from.
+  company:
+    file: ./data/company.yaml

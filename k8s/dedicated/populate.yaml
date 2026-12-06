@@ -1,0 +1,97 @@
+# One-time helper pod to populate the data volumes. It holds all four
+# volumes mounted read-write and sleeps, so you can copy your data in
+# from your workstation while it runs:
+#
+#   kubectl apply -f populate.yaml
+#   kubectl wait --for=condition=ready pod -l job-name=invoice-populate --timeout=60s
+#   kubectl cp company.yaml            invoice-populate-xxxxx:/data/company.yaml      # NO — see below!
+#
+# The company config goes into the Secret, NOT into a volume:
+#   kubectl create secret generic invoice-company \
+#     --from-file=company.yaml=/path/to/your/company.yaml
+#
+# The data volumes (customers, products, invoices):
+#   POD=$(kubectl get pod -l job-name=invoice-populate -o jsonpath='{.items[0].metadata.name}')
+#   kubectl cp customers/acme.yaml   "$POD:/data/customers/acme.yaml"
+#   kubectl cp products/hosting.yaml "$POD:/data/products/hosting.yaml"
+#   kubectl cp invoices/*.yaml       "$POD:/data/invoices/"
+#
+# A directory at a time works too:
+#   kubectl cp customers "$POD:/data/"
+#   kubectl cp products "$POD:/data/"
+#   kubectl cp invoices "$POD:/data/"
+#
+# Then verify inside the pod:
+#   kubectl exec -it "$POD" -- ls -R /data
+#
+# The pod terminates after an hour; delete it earlier with:
+#   kubectl delete job invoice-populate
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: invoice-populate
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: populate
+spec:
+  backoffLimit: 0
+  # Give yourself time to copy the data in.
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: populate
+          image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+          command: ["sh", "-c"]
+          args:
+            - |
+              echo "Populate pod ready."
+              echo "Copy your data in with kubectl cp (see the manifest comments)."
+              echo "This pod terminates in one hour."
+              sleep 3600
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: customers
+              mountPath: /data/customers
+            - name: products
+              mountPath: /data/products
+            - name: invoices
+              mountPath: /data/invoices
+            - name: out
+              mountPath: /data/out
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: customers
+          persistentVolumeClaim:
+            claimName: invoice-customers
+        - name: products
+          persistentVolumeClaim:
+            claimName: invoice-products
+        - name: invoices
+          persistentVolumeClaim:
+            claimName: invoice-invoices
+        - name: out
+          persistentVolumeClaim:
+            claimName: invoice-out
+        - name: tmp
+          emptyDir: {}

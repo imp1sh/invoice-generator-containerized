@@ -931,3 +931,207 @@ schedule:
 		t.Fatalf("expected exactly 3 snapshots, found %v", snaps)
 	}
 }
+
+// ============================================================
+// Mount layouts and reference keys
+// ============================================================
+
+// TestCLIDedicatedMounts proves the dedicated-mount layout: every data
+// location is wired through its individual INVOICE_* environment
+// variable, without INVOICE_DATA_DIR — like five separate volumes
+// mounted into a container.
+func TestCLIDedicatedMounts(t *testing.T) {
+	requireFonts(t)
+	dir := t.TempDir()
+
+	data := filepath.Join(dir, "data")
+	company := filepath.Join(data, "company.yaml")
+	customers := filepath.Join(data, "customers")
+	products := filepath.Join(data, "products")
+	invoices := filepath.Join(data, "invoices")
+	out := filepath.Join(data, "out")
+	for _, d := range []string{customers, products, invoices, out} {
+		if err := os.MkdirAll(d, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, content := range map[string]string{
+		company: `
+company:
+  name: "Test GmbH"
+  vat_id: DE123456789
+vat:
+  liable: false
+`,
+		filepath.Join(customers, "acme.yaml"): `
+name: Acme Corp
+address: Road 1
+zip: "12345"
+city: Munich
+country: DE
+`,
+		filepath.Join(products, "hosting.yaml"): `
+description: Managed Hosting
+unit: month
+price: 89.0
+`,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+`
+	if err := os.WriteFile(filepath.Join(invoices, "2026-03-acme.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	env := []string{
+		"INVOICE_COMPANY=" + company,
+		"INVOICE_CUSTOMERS_DIR=" + customers,
+		"INVOICE_PRODUCTS_DIR=" + products,
+		"INVOICE_INVOICES_DIR=" + invoices,
+		"INVOICE_OUT_DIR=" + out,
+	}
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join(invoices, "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate with dedicated mounts failed: %s", stderr)
+	}
+
+	// The PDF and the snapshot land in the output volume; the customer
+	// and product references resolved from their volumes.
+	pdfs, _ := filepath.Glob(filepath.Join(out, "*Rechnung 2026-001.pdf"))
+	if len(pdfs) != 1 {
+		t.Fatalf("expected the PDF in the output volume, found %v", pdfs)
+	}
+	snaps, _ := filepath.Glob(filepath.Join(out, "*2026-001.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("expected the snapshot in the output volume, found %v", snaps)
+	}
+	snapshot, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"name: Acme Corp", "description: Managed Hosting", "price: 89"} {
+		if !strings.Contains(string(snapshot), want) {
+			t.Errorf("snapshot lacks %q:\n%s", want, snapshot)
+		}
+	}
+
+	// An explicitly requested company config that does not exist is a
+	// loud error, not a silent fallback: an invoice must never lose or
+	// swap its sender.
+	envMissing := []string{"INVOICE_COMPANY=" + filepath.Join(dir, "missing.yaml")}
+	_, stderr, code := runEnv(t, dir, envMissing, "generate", "-fpdf", filepath.Join(invoices, "2026-03-acme.yaml"))
+	if code == 0 || !strings.Contains(stderr, "Company config not found") {
+		t.Errorf("missing explicit company config must fail loudly, got code=%d stderr=%s", code, stderr)
+	}
+}
+
+// TestCLIReferenceKeyIsFileName pins the primary-key semantics of
+// customer and product references: the key is the file name without
+// extension, subdirectory references resolve to nested files, .yml is
+// accepted as well as .yaml, and traversal or absolute references are
+// rejected.
+func TestCLIReferenceKeyIsFileName(t *testing.T) {
+	requireFonts(t)
+	dir := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dir, "company.yaml"),
+		[]byte("company:\n  name: Test GmbH\nvat:\n  liable: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(dir, "customers", "eu", "acme.yml"): "name: EU Acme\naddress: Road 1\ncountry: DE\n",
+		filepath.Join(dir, "products", "hosting.yml"):     "description: Managed Hosting\nprice: 42.0\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// "customer: eu/acme" resolves customers/eu/acme.yml; the product
+	// key "hosting" resolves products/hosting.yml.
+	def := "customer: eu/acme\ninvoice:\n  number: R-1\n  date: \"2026-03-01\"\nitems:\n  - product: hosting\n    quantity: 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "inv.yaml"), []byte(def), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-o", filepath.Join(dir, "r1.pdf"), "inv.yaml"); code != 0 {
+		t.Fatalf("nested .yml references must resolve: %s", stderr)
+	}
+	snapshot, err := os.ReadFile(filepath.Join(dir, "r1.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(snapshot), "name: EU Acme") || !strings.Contains(string(snapshot), "description: Managed Hosting") {
+		t.Errorf("references did not resolve from the file-name key:\n%s", snapshot)
+	}
+
+	// Rejected: traversal and absolute references must never read
+	// files outside the reference directories.
+	for _, ref := range []string{"../../etc/passwd", "/etc/passwd"} {
+		bad := "customer: \"" + ref + "\"\ninvoice:\n  number: R-2\nitems:\n  - description: x\n    quantity: 1\n    price: 1\n"
+		if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-o", filepath.Join(dir, "bad.pdf"), "bad.yaml")
+		if code == 0 {
+			t.Errorf("reference %q must be rejected", ref)
+		} else if !strings.Contains(stderr, "must not contain '..'") && !strings.Contains(stderr, "must be relative") {
+			t.Errorf("reference %q rejected with an unexpected error: %s", ref, stderr)
+		}
+	}
+}
+
+// TestCLIDefaultsToLocalLayout proves the zero-configuration local
+// layout: no flags, no environment — customers/ and products/ next to
+// the working directory, company.yaml next to the definition, and the
+// output next to the definition. This is what `invoice init invoice`
+// scaffolds.
+func TestCLIDefaultsToLocalLayout(t *testing.T) {
+	requireFonts(t)
+	dir := t.TempDir()
+
+	for path, content := range map[string]string{
+		filepath.Join(dir, "company.yaml"):             "company:\n  name: Test GmbH\nvat:\n  liable: false\n",
+		filepath.Join(dir, "customers", "acme.yaml"):   "name: Acme\naddress: Road 1\n",
+		filepath.Join(dir, "products", "hosting.yaml"): "description: Hosting\nprice: 10.0\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def := "customer: acme\ninvoice:\n  number: L-1\n  date: \"2026-03-01\"\nitems:\n  - product: hosting\n    quantity: 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "inv.yaml"), []byte(def), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, stderr, code := run(t, dir, "-fpdf", "inv.yaml"); code != 0 {
+		t.Fatalf("local defaults must resolve references without any flags: %s", stderr)
+	}
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*Rechnung L-1.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("expected the snapshot next to the definition, found %v", snaps)
+	}
+	content, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"name: Test GmbH", "name: Acme", "description: Hosting"} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("local defaults did not resolve %q:\n%s", want, content)
+		}
+	}
+}

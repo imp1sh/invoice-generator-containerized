@@ -1,0 +1,65 @@
+# Dedicated mounts: one volume per data category
+
+# Four persistent volumes, one per concern. The customers, products and
+# definitions volumes are read-only in the generator pods (only the
+# populate pod and your maintenance work write them); only the output
+# volume is written by the generator. Sizes are starting points.
+#
+# Reference keys: a customer is referenced by its FILE NAME without
+# extension ("customer: acme" -> /data/customers/acme.yaml), same for
+# products ("product: hosting" -> /data/products/hosting.yaml).
+# Subdirectory references are allowed ("customer: eu/acme" ->
+# customers/eu/acme.yaml). Renaming a file changes its key: references
+# to the old name fail loudly at the next generation — past invoices
+# stay valid through their resolved snapshots.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-customers
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: customers-volume
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-products
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: products-volume
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-invoices
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: invoices-volume
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-out
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: output-volume
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

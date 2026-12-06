@@ -6,20 +6,20 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A cloud-native fork of [kiefer-networks/invoice-generator](https://github.com/kiefer-networks/invoice-generator)
-that generates professional invoice and quote PDFs from a data volume:
-customers and products are referenced, not duplicated, every invoice is
-fully reproducible through a resolved snapshot, and recurring invoices
-run on a Kubernetes CronJob. Ships as a container image for
-linux/amd64 and linux/arm64 — Windows and macOS are not supported.
+that generates professional invoice and quote PDFs from a mounted data
+volume: customers and products are referenced, not duplicated, every
+invoice is fully reproducible through a resolved snapshot, and
+recurring invoices run on a Kubernetes CronJob.
 
-- **Container image** built automatically on every push to `main`:
-  `ghcr.io/imp1sh/invoice-generator-containerized`
-- **Reference-based invoices**: `customer: acme` and
-  `product: hosting` resolve against `customers/` and `products/` on the
-  mounted data volume
+- **Container image**, built automatically on every push to `main`:
+  `ghcr.io/imp1sh/invoice-generator-containerized` (linux/amd64 +
+  linux/arm64)
+- **Reference-based invoices**: `customer: acme` and `product: hosting`
+  resolve against the customers and products volumes — the reference
+  key is the **file name** of the customer/product file
 - **Fully reproducible**: every generation writes a resolved snapshot
-  YAML next to the PDF — customer, items and prices pinned, re-renderable
-  byte-for-byte even after the referenced files change
+  YAML next to the PDF — customer, items and prices pinned,
+  re-renderable byte-for-byte even after the referenced files change
 - **Recurring invoices**: a `schedule:` block plus a single daily
   Kubernetes CronJob (`invoice run-due`); reruns and retries are
   idempotent
@@ -27,121 +27,175 @@ linux/amd64 and linux/arm64 — Windows and macOS are not supported.
   EN 16931) — invoices only
 - **Dual renderer**: HTML template + headless Chromium (best quality)
   with a built-in fpdf fallback
-- **7 languages**, locale-aware formatting, 20+ currencies
-- **Paperless-ngx upload** of the generated PDF
-- **No business data in the image or the repo** — the fork is public,
-  so everything customer-related lives on the mounted volume only
+- **7 languages**, locale-aware formatting, 20+ currencies,
+  **Paperless-ngx** upload
+- **No business data in the image or the repo** — the fork and its
+  GHCR images are public, so everything customer-related lives on the
+  mounted volumes only
 
-## Quick Start (container)
+The container runs as a non-root user (uid 1000), works with a
+read-only root filesystem (only `/tmp` and the output volume are
+writable) and ships its own Chromium and fonts. Deployment references:
+[container-compose.yaml](container-compose.yaml) for plain container
+hosts and [k8s/](k8s/) for Kubernetes.
 
-```bash
-# The data volume layout
-mkdir -p data/{customers,products,invoices,out}
-
-# Your sender data (keep bank details in company.local.yaml, not here)
-docker run --rm -v "$PWD/data:/data" \
-  ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  init company
-
-# A customer and a product
-docker run --rm -v "$PWD/data:/data" \
-  ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  init customer acme     # -> writes acme.yaml, move to customers/
-docker run --rm -v "$PWD/data:/data" \
-  ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  init product hosting   # -> writes hosting.yaml, move to products/
-
-# An invoice definition referencing them, then generate
-docker run --rm -v "$PWD/data:/data" \
-  ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  init invoice           # -> invoice.yaml, move to invoices/
-docker run --rm -v "$PWD/data:/data" \
-  ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  generate /data/invoices/invoice.yaml
-```
-
-The generated PDF and its snapshot land in `data/out/`:
-
-```
-data/
-├── company.yaml         # your sender data
-├── customers/
-│   └── acme.yaml       # referenced by "customer: acme"
-├── products/
-│   └── hosting.yaml    # referenced by "product: hosting"
-├── invoices/
-│   └── invoice.yaml    # one definition per invoice
-└── out/                # generated PDFs + snapshots
-```
-
-The same commands work with a locally built binary
-(`go build -o invoice ./cmd/invoice`) — the data layout resolves via
-`INVOICE_DATA_DIR` or defaults to `./customers`, `./products`,
-`./invoices` and `out` next to the definition.
-
-## Installation
-
-Prebuilt binaries for linux/amd64 and linux/arm64 are published on the
-[Releases](../../releases) page, or build from source:
+## Quick Start
 
 ```bash
 git clone https://github.com/imp1sh/invoice-generator-containerized.git
 cd invoice-generator-containerized
-go build -o invoice ./cmd/invoice
+
+# 1. Your sender config: bank details live here, so this file stays on
+#    your machine — the data/ directory is gitignored.
+mkdir -p data
+cat > data/company.yaml <<'EOF'
+company:
+  name: "My Company GmbH"
+  address: "Sample Street 1"
+  zip: "12345"
+  city: "Berlin"
+  country: "DE"
+  vat_id: "DE123456789"
+  bank:
+    name: "Sample Bank"
+    iban: "DE89 3704 0044 0532 0130 00"
+vat:
+  liable: true
+  rate: 19.0
+payment_terms: "Payable within 14 days of invoice date."
+payment_method: "Bank transfer"
+EOF
+
+# 2. Scaffold the reference data inside the volumes (customers,
+#    products and invoice definitions are separate volumes)
+docker compose -f container-compose.yaml run --rm --entrypoint sh invoice -c '
+cd /data/customers && invoice init customer acme
+cd /data/products  && invoice init product hosting
+cat > /data/invoices/2026-03-acme.yaml <<EOF
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+EOF'
+
+# 3. Generate the invoice — Chromium rendering, into the out volume
+docker compose -f container-compose.yaml run --rm invoice \
+  generate /data/invoices/2026-03-acme.yaml
+
+# 4. Fetch the PDF (and its reproducibility snapshot) from the volume
+docker compose -f container-compose.yaml run --rm --entrypoint sh invoice \
+  -c 'ls -la /data/out'
+docker compose -f container-compose.yaml run --rm --entrypoint sh invoice \
+  -c 'cat "/data/out/20260301; My Company; Rechnung 2026-001.pdf"' > invoice.pdf
+
+# 5. Recurring invoices: add a schedule: block (see below), then either
+#    use the Kubernetes CronJob (k8s/) or start the simple daily runner:
+docker compose -f container-compose.yaml up -d invoice-daily
+docker logs -f invoice-daily
 ```
 
-The container image is built automatically on every push to `main` by
-[.github/workflows/image.yml](.github/workflows/image.yml) and published
-to GHCR — including provenance attestations and SBOMs, verified weekly
-by a Trivy scan (see `image.yml`).
+Without compose, the same operations work with plain `docker run` —
+see [Mounts](#mounts) for the exact mount flags. On Kubernetes, apply
+the manifests in [k8s/](k8s/) — the data layout is identical.
 
-### Requirements
+## Mounts
 
-- **Linux** (amd64 or arm64). Windows and macOS are not supported.
-- The container image ships its own Chromium and fonts. For the binary
-  only: Chrome/Chromium optional for the HTML renderer, a TTF font pair
-  (e.g. `ttf-liberation`) for the built-in fallback.
+The generator works on dedicated mounts — one volume per concern. The
+table below is the single source of truth; it applies to
+[container-compose.yaml](container-compose.yaml) and to the
+[Kubernetes](#kubernetes) manifests alike.
 
-## Usage
+| Mount | Content | Written by | Environment variable |
+|---|---|---|---|
+| `/data/company.yaml` | your sender config (name, address, bank details, VAT, payment terms) | you, once (never by the generator) | `INVOICE_COMPANY` |
+| `/data/customers` | one customer YAML per file | you | `INVOICE_CUSTOMERS_DIR` |
+| `/data/products` | one product YAML per file | you | `INVOICE_PRODUCTS_DIR` |
+| `/data/invoices` | invoice definitions, incl. recurring schedules | you | `INVOICE_INVOICES_DIR` |
+| `/data/out` | generated PDFs + resolved snapshots (the archive) | the generator | `INVOICE_OUT_DIR` |
+| `/tmp` | Chromium profile, font caches, staging files | the generator (ephemeral) | — |
 
+Notes on the mounts:
+
+- **company.yaml is a file mount, not a directory**: it carries your
+  bank details and tax IDs. In compose it is a secret
+  (`./data/company.yaml` → `/run/secrets/company.yaml`, and
+  `INVOICE_COMPANY` points there); in Kubernetes it is a `Secret`
+  mounted at `/data/company.yaml`. It must never live in the image or
+  the (public) repository.
+- **customers, products and invoices are read-only for the generator.**
+  It only ever reads them; populate them once (see the Quick Start and
+  the populate manifests/commands). Only `/data/out` and `/tmp` are
+  writable.
+- **Volumes are owned by the container user (uid 1000).** Fresh named
+  volumes inherit the ownership from the image's `/data` subdirectories
+  and work without any chown step. A volume that already exists from an
+  older deployment may need a one-time ownership fix:
+  ```bash
+  docker compose -f container-compose.yaml run --rm --user 0 --entrypoint sh invoice \
+    -c 'chown -R 1000:1000 /data/customers /data/products /data/invoices /data/out'
+  ```
+- All six paths can be overridden with the variables above (see also
+  `invoice help`); the mounts make a missing volume a loud error
+  instead of the generator silently working with wrong data. As a
+  convenience for local use there is also `INVOICE_DATA_DIR`: set it
+  once and `company.yaml`, `customers/`, `products/`, `invoices/` and
+  `out/` resolve below it. That is how the single-volume Kubernetes
+  layout in [k8s/single-volume/](k8s/single-volume/) works.
+- Mounting everything under one directory works equally well
+  (`docker run -v $PWD/data:/data ...`); dedicated mounts just make the
+  boundaries between reference data and generated output explicit —
+  which is what [k8s/dedicated/](k8s/dedicated/) and
+  container-compose.yaml demonstrate.
+
+### Reference keys: how customers and products are referenced
+
+The **primary key of a customer or product is its file name without
+extension**. The invoice definition references that key; the generator
+resolves it against the mounted volume:
+
+```yaml
+customer: acme        # -> /data/customers/acme.yaml
+product: hosting      # -> /data/products/hosting.yaml
 ```
-invoice generate <invoice.yaml> [flags] Generate invoice PDF (references resolved)
-invoice <invoice.yaml> [flags]         Generate invoice PDF (shorthand)
-invoice quote <quote.yaml> [flags]      Generate quote (Angebot) PDF
-invoice run-due [flags]                 Generate due recurring invoices
-invoice init company [--lang <code>]    Create company config template
-invoice init invoice [--lang <code>]    Create invoice definition template
-invoice init quote [--lang <code>]      Create quote template
-invoice init customer [name]            Create a customer file template
-invoice init product [name]             Create a product file template
-invoice init paperless                  Create paperless.yaml upload config template
-invoice init template                   Extract HTML template for customization
-invoice version                         Show version
-invoice help                             Show this help
-```
 
-Run `invoice help` for the full flag reference including the
-`INVOICE_*` environment variables.
+Rules:
 
-## Configuration: the data volume
+- `.yaml` and `.yml` are both accepted (`acme.yml` is found by the key
+  `acme`).
+- Subdirectory references are allowed: `customer: eu/acme` loads
+  `customers/eu/acme.yaml` — useful for grouping, e.g. by region.
+- References are sanitized: `..` and absolute paths are rejected — a
+  config file cannot pull arbitrary files into an invoice.
+- **Renaming a file changes its key.** Definitions that reference the
+  old name fail loudly at the next generation ("no customer file found
+  for reference ..."), while already generated invoices remain valid:
+  their snapshots pin the referenced data.
 
-All data lives in one directory (mounted at `/data` in the container,
-`INVOICE_DATA_DIR` or the current directory locally). Every part can be
-overridden individually: `INVOICE_COMPANY`, `INVOICE_CUSTOMERS_DIR`,
-`INVOICE_PRODUCTS_DIR`, `INVOICE_INVOICES_DIR`, `INVOICE_OUT_DIR`.
+The same file-name keying applies to the invoice definitions
+themselves: a recurring definition is identified by its file name (or
+an explicit `schedule.id` — set one before renaming a recurring
+definition, or every past period would be re-invoiced).
+
+## The data files
 
 Unknown keys are an error everywhere, so a typo or a stray old key
 stops the run instead of silently dropping data such as the VAT.
 Relative `logo` and `font` paths resolve against the file that sets
-them. `*.local.yaml` siblings override their base file key by key —
-the mechanism for keeping real bank data out of version control.
+them. Next to every config file, a `<name>.local.yaml` overrides its
+keys — the mechanism for keeping real bank data out of version control
+(only relevant for files you keep in git; on the volumes the files are
+yours already).
 
-### Company config (`company.yaml`)
+### `company.yaml` — sender data
 
 ```yaml
-logo: "./logo.png"
-language: "en"
-color: "#5B9BD5"
+logo: "./logo.png"           # PNG/JPG/SVG, relative to this file
+language: "en"                # de, en, fr, es, it, nl, pt
+color: "#5B9BD5"              # accent color
 currency: "EUR"
 
 company:
@@ -155,23 +209,30 @@ company:
   bank:
     name: "Sample Bank"
     iban: "DE89 3704 0044 0532 0130 00"
+    bic: "COBADEFFXXX"
 
 vat:
-  liable: true
+  liable: true                # false = VAT-exempt (e.g. small business)
   rate: 19.0
+  # reverse_charge: true      # EU B2B: recipient owes the VAT
 
 payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
+
+format:                       # optional overrides of the language defaults
+  decimal_separator: ","
+  thousand_separator: "."
+  date: "02.01.2006"
 ```
 
-### Customer files (`customers/<name>.yaml`)
+### `customers/<name>.yaml` — one file per customer
 
-One file per customer; the file name (without extension) is the
-reference used in invoice definitions.
+The file name (without extension) is the reference key used in invoice
+definitions.
 
 ```yaml
 name: "Client GmbH"
-contact: "Jane Doe"            # optional
+contact: "Jane Doe"            # optional contact person
 email: "jane@client.de"
 address: "Client Road 42"
 zip: "54321"
@@ -180,20 +241,20 @@ country: "DE"
 vat_id: "DE987654321"          # required for reverse charge
 ```
 
-### Product files (`products/<product>.yaml`)
+### `products/<product>.yaml` — one file per product
 
-One file per catalog entry: the reusable part of an invoice position.
-The price lives here, so a price change applies to future invoices —
-past invoices stay reproducible through their snapshots.
+The reusable part of an invoice position: description, unit and unit
+price live here, so a price change applies to future invoices — past
+invoices stay reproducible through their snapshots.
 
 ```yaml
 description: "Managed Hosting"
-details: "Updates, monitoring, backup"  # default sub-line, optional
-unit: "month"
+details: "Updates, monitoring, backup"   # default sub-line, optional
+unit: "month"                             # e.g. hours, flat, month
 price: 89.00
 ```
 
-### Invoice definitions (`invoices/<name>.yaml`)
+### `invoices/<name>.yaml` — invoice definitions
 
 A definition references the customer and the products; only the
 per-invoice data — quantity, an optional comment and the invoice
@@ -215,7 +276,7 @@ items:
                                     # product's default details
   - product: consulting
     quantity: 2.5
-    price: 95.00                    # optional: overrides the product price
+    price: 95.00                   # optional: overrides the product price
 
 notes: "Thank you for your business."
 ```
@@ -225,37 +286,22 @@ Items may also be written inline (`description`, `quantity`, `unit`,
 still accepted for one-off positions. Quotes (`invoice quote`) use the
 same references with `valid_until` instead of `due_date`.
 
-### Reverse charge
+To embed the EN 16931 e-invoice (ZUGFeRD/Factur-X, BASIC profile) into
+the PDF, set `zugferd: true` in the definition (or pass `-zugferd`).
+The flag is kept in the resolved snapshot, so the e-invoice is part of
+the reproducible invoice.
 
-For a B2B supply to a company in another EU country, set in the
-definition:
+### Resolved snapshots — reproducibility
 
-```yaml
-vat:
-  reverse_charge: true
-```
-
-The customer file must then contain its `vat_id`. The invoice charges
-no VAT and prints the § 14a UStG note (or the equivalent in the invoice
-language; a `notice:` replaces it). `-zugferd` writes VAT category AE.
-
-### E-invoice (ZUGFeRD / Factur-X)
-
-Set `zugferd: true` in the definition — or pass `-zugferd` — to embed
-the EN 16931 e-invoice XML (BASIC profile) into the PDF. The flag is
-kept in the resolved snapshot, so the e-invoice is part of the
-reproducible invoice. Quotes cannot carry an e-invoice.
-
-### Resolved snapshots (reproducibility)
-
-Every generation writes `<PDF name>.yaml` next to the PDF in `out/`:
-the complete, fully inlined invoice — company, customer, items, prices,
-number, dates, e-invoice flag and, for recurring invoices, the
+Every generation writes `<PDF name>.yaml` next to the PDF in the out
+volume: the complete, fully inlined invoice — company, customer, items,
+prices, number, dates, e-invoice flag and, for recurring invoices, the
 billing-period provenance. Re-render an invoice exactly as it was
 generated, even after customer or product files have changed:
 
 ```bash
-invoice generate "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
+docker compose -f container-compose.yaml run --rm invoice \
+  generate "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
 ```
 
 The snapshots are also the archive used for automatic numbering and
@@ -279,8 +325,8 @@ schedule:
   id: acme-hosting     # optional: stable identity across file renames
 ```
 
-`invoice run-due` scans the definitions directory and generates every
-period that is due — oldest first, dated on the period's scheduled day,
+`invoice run-due` scans the invoices volume and generates every period
+that is due — oldest first, dated on the period's scheduled day,
 numbered `YYYY-NNN` with the next free number of that year from the
 archive:
 
@@ -297,135 +343,184 @@ archive:
 
 `on` must not be set for `every: day` and `every: year` (for the
 latter, the date comes from `start`). Do not rename a recurring
-definition without setting a stable `id:` — the file name is the default
-identity, and a changed identity re-invoices every past period.
+definition without setting a stable `id:` — the file name is the
+default identity, and a changed identity re-invoices every past period.
 
-### Kubernetes
-
-One daily CronJob covers all recurring invoices
-([k8s/cronjob.yaml](k8s/cronjob.yaml)); run one-shot generations with
-[k8s/job.yaml](k8s/job.yaml). Both mount the data volume
-([k8s/pvc.yaml](k8s/pvc.yaml)) at `/data`, run as non-root with a
-read-only root filesystem, and keep Chrome's temporary files on an
-`emptyDir` at `/tmp`.
+### Running the due engine
 
 ```bash
-kubectl apply -f k8s/pvc.yaml
-# populate /data (company, customers, products, invoices) once — e.g.:
-kubectl run invoice-shell --rm -it --image=ghcr.io/imp1sh/invoice-generator-containerized:latest \
-  --overrides='{"spec":{"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"invoice-data"}}],"containers":[{"name":"invoice","volumeMounts":[{"name":"data","mountPath":"/data"}]}]}}' -- sh
-kubectl apply -f k8s/cronjob.yaml
-kubectl apply -f k8s/job.yaml      # one-shot: dry-run the due engine
+# plain container host: the simple 24h runner from the compose file
+docker compose -f container-compose.yaml up -d invoice-daily
+docker compose -f container-compose.yaml run --rm invoice run-due --dry-run
+docker compose -f container-compose.yaml run --rm invoice run-due
+
+# or a host crontab entry with a fixed time
+#   0 6 * * * docker compose -f /path/to/container-compose.yaml run --rm invoice run-due
+```
+
+On Kubernetes, one daily CronJob covers all recurring invoices — see
+below.
+
+## Kubernetes
+
+Two manifest sets in [k8s/](k8s/) share the data layout described in
+[Mounts](#mounts):
+
+- **[k8s/dedicated/](k8s/dedicated/)** — one volume per category
+  (customers, products, invoices, out) plus the company config as a
+  `Secret`; the input volumes are mounted read-only, only `out` is
+  writable. Recommended layout.
+- **[k8s/single-volume/](k8s/single-volume/)** — one PVC at `/data`.
+  Simpler; the whole data directory is writable by the generator.
+
+```bash
+# the company Secret (bank details — never in git or the image)
+kubectl create secret generic invoice-company \
+  --from-file=company.yaml=/path/to/your/company.yaml
+
+# the data volumes and the populate helper
+kubectl apply -f k8s/dedicated/volumes.yaml
+kubectl apply -f k8s/dedicated/populate.yaml
+POD=$(kubectl get pod -l job-name=invoice-populate -o jsonpath='{.items[0].metadata.name}')
+kubectl cp customers "$POD:/data/"           # your customers/ directory
+kubectl cp products  "$POD:/data/"
+kubectl cp invoices "$POD:/data/"
+kubectl exec -it "$POD" -- ls -R /data       # verify
+kubectl delete job invoice-populate
+
+# the daily CronJob, plus one-shot generation when needed
+kubectl apply -f k8s/dedicated/cronjob.yaml
+kubectl apply -f k8s/dedicated/job.yaml      # runs `run-due --dry-run`
 kubectl logs -f job.batch/invoice-generate
 ```
 
-The container image is rebuilt on every push to `main` and weekly;
-`imagePullPolicy: Always` picks up the latest build at the next job.
+All manifests run as non-root (uid 1000, `fsGroup: 1000`), with a
+read-only root filesystem, `emptyDir` at `/tmp`, dropped capabilities
+and the default seccomp profile; `imagePullPolicy: Always` picks up
+the latest build at the next job.
 
-## Paperless-ngx Upload
+## Container operations reference
 
-Automatically archive every generated PDF in
-[Paperless-ngx](https://docs.paperless-ngx.com/): put a `paperless.yaml`
-(url, api_key, tags) next to `company.yaml` on the data volume and pass
-`-paperless`. The API key can live in a gitignored
-`paperless.local.yaml` next to it. A failed upload is a warning — the
-PDF is always kept locally.
+The image is rebuilt on every push to `main` and weekly
+([.github/workflows/image.yml](.github/workflows/image.yml)) and
+published to GHCR with provenance attestations, SBOMs and a Trivy gate
+(fails on fixed CRITICAL findings).
 
-## Custom Templates
+```bash
+docker pull ghcr.io/imp1sh/invoice-generator-containerized:latest
+```
+
+Available tags: `latest`, `sha-<commit>`, semver tags (`1.2.3`,
+`1.2`) for tagged releases, and `weekly-*` for the scheduled security
+rebuilds. All commands below assume the dedicated mounts from
+[Mounts](#mounts); with `docker run` instead of compose:
+
+```bash
+docker run --rm \
+  --read-only --tmpfs /tmp \
+  -v invoice-out:/data/out \
+  -v "$PWD/data/customers:/data/customers:ro" \
+  -v "$PWD/data/products:/data/products:ro" \
+  -v "$PWD/data/invoices:/data/invoices:ro" \
+  -v "$PWD/data/company.yaml:/run/secrets/company.yaml:ro" \
+  -e INVOICE_COMPANY=/run/secrets/company.yaml \
+  ghcr.io/imp1sh/invoice-generator-containerized:latest \
+  generate /data/invoices/2026-03-acme.yaml
+```
+
+The most useful commands inside the container:
+
+| Command | Purpose |
+|---|---|
+| `generate <definition.yaml>` | render one invoice (references resolved) |
+| `generate /data/out/<snapshot>.yaml` | re-render an invoice from its snapshot |
+| `quote <quote.yaml>` | render a quote (Angebot) |
+| `run-due [--dry-run]` | generate/preview due recurring invoices |
+| `init customer [name]` / `init product [name]` | scaffold files (run inside the target volume, e.g. `cd /data/customers && invoice init customer acme`) |
+| `init invoice` / `init quote` | scaffold a definition (references the acme/hosting sample files) |
+| `init template` | extract the HTML template for customization |
+| `version`, `help` | image version (`sha-<commit>`), full help |
+
+## Custom templates
 
 Extract the built-in HTML template and customize it:
 
 ```bash
-invoice init template
-# edit template.html — change colors, fonts, layout
-invoice generate -t template.html /data/invoices/invoice.yaml
+docker compose -f container-compose.yaml run --rm --entrypoint sh invoice -c \
+  'cd /tmp && invoice init template' | head   # inspect...
 ```
 
-The template uses Go's `html/template` syntax with CSS custom properties
-for easy theming. A `template.html` next to the definition is picked up
-automatically. The repeating per-page footer is rendered by Chromium's
-native print mechanism; add a `{{define "footer"}}...{{end}}` to your
-template to customize it.
+A `template.html` next to the definition is picked up automatically;
+pass `-t <path>` to use one from anywhere on the volumes. The template
+uses Go's `html/template` syntax with CSS custom properties for easy
+theming; the repeating per-page footer is rendered by Chromium's native
+print mechanism and can be customized with a
+`{{define "footer"}}...{{end}}` block.
 
-## Supported Languages
+## Paperless-ngx upload
 
-| Code | Language |
-|------|----------|
-| `de` | Deutsch |
-| `en` | English |
-| `fr` | Français |
-| `es` | Español |
-| `it` | Italiano |
-| `nl` | Nederlands |
-| `pt` | Português |
+Automatically archive every generated PDF in
+[Paperless-ngx](https://docs.paperless-ngx.com/): put a `paperless.yaml`
+(url, api_key, tags) next to `company.yaml` and pass `-paperless`. The
+API key can live in a `paperless.local.yaml` next to it. A failed
+upload is a warning — the PDF is always kept locally.
 
-## Formatting Overrides
+## Supported languages and currencies
 
-Override locale defaults per config file:
+`de`, `en`, `fr`, `es`, `it`, `nl`, `pt`; EUR, USD, GBP, CHF, JPY, SEK,
+NOK, DKK, PLN, CZK, HUF, TRY, INR, BRL, AUD, CAD, NZD, MXN, ZAR, KRW,
+THB and more. The `language:` field sets the decimal/thousand
+separators, currency position and date format; override individually
+under `format:`.
 
-```yaml
-format:
-  decimal_separator: ","
-  thousand_separator: "."
-  currency_before: false
-  currency_space: true
-  date: "02.01.2006"
-```
-
-## Project Structure
+## Project structure
 
 ```
-cmd/invoice/          CLI entry point: generate, quote, run-due, init
-internal/config/      Schema, loading, reference resolution, schedules
-internal/locale/      Language labels, number/currency/date formatting
-internal/render/      HTML template rendering + headless Chromium → PDF
-internal/pdfgen/      Built-in fpdf renderer (Chromium-free fallback)
-internal/zugferd/     Factur-X / ZUGFeRD CII XML generation
-internal/pdfattach/   Embeds the Factur-X XML into the rendered PDF
-internal/paperless/   Paperless-ngx REST API upload
-Dockerfile            Alpine + Chromium + the static binary
-k8s/                  PVC, daily run-due CronJob, one-shot Job
-.github/workflows/    CI, security scans, GHCR image build
+cmd/invoice/            CLI: generate, quote, run-due, init
+internal/config/        schema, loading, reference resolution, schedules
+internal/locale/        language labels, number/currency/date formatting
+internal/render/        HTML template + headless Chromium → PDF
+internal/pdfgen/        built-in fpdf renderer (fallback)
+internal/zugferd/       Factur-X / ZUGFeRD CII XML generation
+internal/pdfattach/     embeds the Factur-X XML into the PDF
+internal/paperless/     Paperless-ngx REST API upload
+Dockerfile              Alpine + Chromium + the static binary
+container-compose.yaml  reference deployment for plain container hosts
+k8s/                    PVCs, CronJob, Jobs, populate helper
 ```
 
-Each package has its own test suite (`go test ./...`); `cmd/invoice`
+Each Go package has its own test suite (`go test ./...`); `cmd/invoice`
 carries end-to-end tests that build and exercise the real binary,
-including the data-volume and run-due workflows.
+including the mount layouts, reference keys and the run-due workflow.
 
-## Security & Privacy
+## Security & privacy
 
-This is a local-first, offline-by-default tool — it never phones home,
-and the only network request it ever makes is the explicit, opt-in
-`-paperless` upload. See [SECURITY.md](SECURITY.md) for the full
-policy. In short:
+Local-first and offline-by-default: the tool never phones home; the
+only network request it ever makes is the explicit, opt-in `-paperless`
+upload. See [SECURITY.md](SECURITY.md) for the full policy. In short:
 
-- Generated PDFs/HTML/XML/snapshots (which contain customer and bank
-  data) are written with owner-only file permissions.
-- Config files are size-limited to guard against malicious/huge input.
-- Customer and product references are sanitized against path
-  traversal; they resolve only inside the data directory.
-- Headless Chromium runs with a timeout, an isolated temp profile, and
-  a sandbox that is only relaxed when unavoidable (running as root in a
-  container) — the container runs as a non-root user, so the sandbox
-  stays on.
-- The container image contains no business data; the fork and its
-  GHCR images are public, so customers, products and invoices live on
-  the mounted volume only.
-- Dependencies are continuously scanned via Dependabot, `govulncheck`,
-  CodeQL and gitleaks; the published image is scanned weekly by Trivy
-  (fails on fixed CRITICAL findings).
+- Generated files that contain personal or financial data (PDFs, HTML,
+  ZUGFeRD XML, snapshots) are written with owner-only permissions
+  (`0600`).
+- Customer and product references are sanitized against path traversal;
+  they resolve only inside the mounted volumes.
+- The container runs as the non-root user `invoice` (uid 1000) with a
+  read-only root filesystem; headless Chromium keeps its sandbox.
+- The image contains no business data; the repository and the GHCR
+  images are public, so customers, products and invoice definitions
+  live only on the mounted volumes, and the company config (bank
+  details) is a Secret.
+- Dependencies are scanned continuously via Dependabot, `govulncheck`,
+  CodeQL and gitleaks; the published image is scanned weekly by Trivy.
 
 ## Contributing / CI
 
-Every push and pull request runs: `gofmt`, `go vet`, a `go mod tidy`
-and `go mod verify` check, `golangci-lint`, `actionlint` and
-`shellcheck`, the full test suite with the race detector on Linux (two
-Go releases), a GoReleaser snapshot build, a dependency-freshness
-gate, CodeQL, gitleaks and `govulncheck`. Pushes to `main` and weekly
-schedule builds build the multi-arch container image and push it to
-GHCR with provenance attestations, SBOMs and a Trivy scan. Tagged
-releases (`vX.Y.Z`) publish linux binaries via GoReleaser, with
-checksums, SBOMs and build provenance attestations.
+Every push and pull request runs: `gofmt`, `go vet`, `go mod tidy`/`verify`
+checks, `golangci-lint`, `actionlint` + `shellcheck`, the full test suite
+with the race detector (two Go releases), a GoReleaser snapshot build, a
+dependency-freshness gate, CodeQL, gitleaks and `govulncheck`. Pushes to
+`main` and the weekly schedule build the multi-arch container image and
+push it to GHCR (provenance, SBOMs, Trivy gate).
 
 ## License
 

@@ -1,0 +1,119 @@
+# The recurring-invoice engine: one CronJob, daily. Every invoice
+# definition in the invoices volume with a `schedule:` block is
+# generated when its period is due; definitions without a schedule are
+# ignored. Reruns and retries are idempotent — a period with a snapshot
+# in the out volume is never invoiced twice.
+#
+# Setup order:
+#   1. kubectl create secret generic invoice-company \
+#        --from-file=company.yaml=/path/to/your/company.yaml
+#      (the company config carries your bank details; it must not live
+#      in the public repo or image)
+#   2. kubectl apply -f volumes.yaml
+#   3. kubectl apply -f populate.yaml   # fill the volumes once
+#   4. kubectl apply -f cronjob.yaml
+#
+# The mounts are read-only except /data/out (and /tmp): the generator
+# never writes customer, product or definition data.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: invoice-run-due
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: run-due
+spec:
+  schedule: "0 6 * * *"
+  # Do not start overlapping runs; the job is idempotent anyway, but a
+  # long-running day should not double up with the next one.
+  concurrencyPolicy: Forbid
+  # Keep the last few jobs for troubleshooting; they carry the
+  # generated-invoice logs.
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # A run that hangs must not block the schedule.
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            # The output volume must be writable by the invoice user;
+            # most storage classes create root-owned volumes.
+            fsGroup: 1000
+          containers:
+            - name: invoice
+              image: ghcr.io/imp1sh/invoice-generator-containerized:latest
+              imagePullPolicy: Always
+              args: ["run-due"]
+              env:
+                # Explicit paths, so a missing volume or Secret is a
+                # loud error instead of silently generating from the
+                # wrong data.
+                - name: INVOICE_COMPANY
+                  value: /data/company.yaml
+                - name: INVOICE_CUSTOMERS_DIR
+                  value: /data/customers
+                - name: INVOICE_PRODUCTS_DIR
+                  value: /data/products
+                - name: INVOICE_INVOICES_DIR
+                  value: /data/invoices
+                - name: INVOICE_OUT_DIR
+                  value: /data/out
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+              volumeMounts:
+                - name: customers
+                  mountPath: /data/customers
+                  readOnly: true
+                - name: products
+                  mountPath: /data/products
+                  readOnly: true
+                - name: invoices
+                  mountPath: /data/invoices
+                  readOnly: true
+                - name: out
+                  mountPath: /data/out
+                - name: company
+                  # The Secret with your company config (bank details).
+                  mountPath: /data/company.yaml
+                  subPath: company.yaml
+                  readOnly: true
+                - name: tmp
+                  # Chrome profiles, fontconfig caches, staging files.
+                  mountPath: /tmp
+          volumes:
+            - name: customers
+              persistentVolumeClaim:
+                claimName: invoice-customers
+            - name: products
+              persistentVolumeClaim:
+                claimName: invoice-products
+            - name: invoices
+              persistentVolumeClaim:
+                claimName: invoice-invoices
+            - name: out
+              persistentVolumeClaim:
+                claimName: invoice-out
+            - name: company
+              secret:
+                secretName: invoice-company
+            - name: tmp
+              emptyDir: {}
