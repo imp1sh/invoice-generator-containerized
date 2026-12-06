@@ -18,13 +18,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kiefer-networks/invoice-generator/internal/config"
-	"github.com/kiefer-networks/invoice-generator/internal/locale"
-	"github.com/kiefer-networks/invoice-generator/internal/paperless"
-	"github.com/kiefer-networks/invoice-generator/internal/pdfattach"
-	"github.com/kiefer-networks/invoice-generator/internal/pdfgen"
-	"github.com/kiefer-networks/invoice-generator/internal/render"
-	"github.com/kiefer-networks/invoice-generator/internal/zugferd"
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
+	"github.com/imp1sh/invoice-generator-containerized/internal/paperless"
+	"github.com/imp1sh/invoice-generator-containerized/internal/pdfattach"
+	"github.com/imp1sh/invoice-generator-containerized/internal/pdfgen"
+	"github.com/imp1sh/invoice-generator-containerized/internal/render"
+	"github.com/imp1sh/invoice-generator-containerized/internal/zugferd"
 )
 
 // version is set via -ldflags "-X main.version=..." at release build time.

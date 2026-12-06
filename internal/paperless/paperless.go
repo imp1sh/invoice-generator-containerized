@@ -21,7 +21,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/kiefer-networks/invoice-generator/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
 )
 
 // Config holds the settings needed to upload a document to Paperless-ngx.

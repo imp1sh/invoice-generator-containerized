@@ -19,8 +19,6 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
-      - darwin
-      - windows
     goarch:
       - amd64
       - arm64
@@ -31,9 +29,6 @@ archives:
   - id: invoice
     ids: [invoice]
     formats: [tar.gz]
-    format_overrides:
-      - goos: windows
-        formats: [zip]
     name_template: >-
       invoice_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
@@ -57,9 +52,6 @@ changelog:
       - "^ci:"
 
 release:
-  github:
-    owner: kiefer-networks
-    name: invoice-generator
   # A tag such as v1.2.0-rc.1 is published as a pre-release.
   prerelease: auto
   footer: |

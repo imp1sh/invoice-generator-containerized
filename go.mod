@@ -1,4 +1,4 @@
-module github.com/kiefer-networks/invoice-generator
+module github.com/imp1sh/invoice-generator-containerized
 
 go 1.26.0
 

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kiefer-networks/invoice-generator/internal/config"
-	"github.com/kiefer-networks/invoice-generator/internal/locale"
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
 // Unit code mapping: German + English unit names → UN/ECE Recommendation 20 codes

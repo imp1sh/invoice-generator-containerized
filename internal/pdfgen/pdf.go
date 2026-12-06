@@ -11,8 +11,8 @@ import (
 
 	"github.com/go-pdf/fpdf"
 
-	"github.com/kiefer-networks/invoice-generator/internal/config"
-	"github.com/kiefer-networks/invoice-generator/internal/locale"
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
 // splitLines breaks text into wrapped lines that fit within width w.

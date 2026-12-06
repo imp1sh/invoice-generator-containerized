@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	"github.com/kiefer-networks/invoice-generator/internal/locale"
+	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
 // AddressLines formats a postal address as up to three lines following

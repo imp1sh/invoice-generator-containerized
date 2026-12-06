@@ -19,8 +19,8 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
-	"github.com/kiefer-networks/invoice-generator/internal/config"
-	"github.com/kiefer-networks/invoice-generator/internal/render"
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/render"
 )
 
 var binPath string

@@ -79,24 +79,16 @@ jobs:
         run: shellcheck scripts/*.sh
 
   test:
-    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    name: Test (Go ${{ matrix.go }})
     needs: [checks]
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        go: [stable]
-        include:
-          # The previous Go release, which go.mod still supports.
-          - os: ubuntu-latest
-            go: oldstable
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        # PowerShell splits "-coverprofile=coverage.out" at the dot and
-        # writes the profile to "coverage".
-        shell: bash
+        # The current Go release plus the previous one, which go.mod
+        # still supports.
+        go: [stable, oldstable]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,9 +100,7 @@ jobs:
       # The headless-Chrome and built-in renderer tests need Chrome and a
       # TTF font to render for real instead of skipping. The Ubuntu image
       # normally ships both, so apt only runs when one is missing.
-      # macOS/Windows images ship Chrome and an Arial-equivalent font.
-      - name: Chrome + fonts (Linux)
-        if: runner.os == 'Linux'
+      - name: Chrome + fonts
         run: |
           if ! dpkg -s fonts-liberation google-chrome-stable >/dev/null 2>&1; then
             sudo apt-get update
@@ -118,28 +108,21 @@ jobs:
           fi
           echo "INVOICE_CHROME=$(command -v google-chrome-stable)" >> "$GITHUB_ENV"
 
-      # The race detector needs cgo and a C toolchain, which the Windows
-      # image does not set up for Go, so that leg runs without -race.
       - name: Test (race + coverage)
-        if: runner.os != 'Windows'
         run: go test ./... -race -covermode=atomic -coverprofile=coverage.out
-      - name: Test (coverage)
-        if: runner.os == 'Windows'
-        run: go test ./... -covermode=atomic -coverprofile=coverage.out
 
       - name: Coverage summary
-        shell: bash
         run: go tool cover -func=coverage.out | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-${{ matrix.os }}-${{ matrix.go }}
+          name: coverage-${{ matrix.go }}
           path: coverage.out
           retention-days: 14
 
-  # Builds every release target (linux/darwin/windows x amd64/arm64) with the
-  # real GoReleaser config, including archives, checksums and SBOMs, so a
-  # broken release setup fails here and not after a tag is pushed.
+  # Builds every release target (linux amd64/arm64) with the real GoReleaser
+  # config, including archives, checksums and SBOMs, so a broken release
+  # setup fails here and not after a tag is pushed.
   release-dry-run:
     name: Release dry run (GoReleaser snapshot)
     needs: [checks]
