@@ -48,7 +48,10 @@ therefore:
   customer's address and the carbon copies named in the invoice
   definition. Credentials from the smtp: block are only ever sent over
   TLS or to localhost; the relay configuration never lands in an
-  invoice definition or a resolved snapshot
+  invoice definition or a resolved snapshot. The password may
+  alternatively be injected via the environment variable
+  `INVOICE_SMTP_PASSWORD` (e.g. a Kubernetes `secretKeyRef`) — same
+  protections, and the credential then never exists in any file.
 
 Reports about any of the above are welcome. Reports that require an
 attacker to already control the config file you run the tool against, or

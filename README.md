@@ -326,9 +326,59 @@ smtp:
   port: 587                  # default 587
   encryption: starttls       # starttls (default) | tls (implicit, port 465) | none
   username: rechnung@mycompany.de
-  password: "app-password"   # TIP: keep the real password in company.local.yaml
+  # password: left empty when the credential comes from the
+  # environment — see "The relay password from a Secret" below.
   from: "My Company GmbH <rechnung@mycompany.de>"   # default: company.email
   bcc: [archive@mycompany.de]                       # optional audit copy
+```
+
+#### The relay password from a Secret
+
+The relay credential never has to live in any file: the environment
+variable `INVOICE_SMTP_PASSWORD` overrides `smtp.password` from
+`company.yaml` and wins over every config layer. On Kubernetes, feed
+it from a Secret via `secretKeyRef`:
+
+```bash
+# once per cluster/relay
+kubectl create secret generic invoice-smtp \
+  --from-literal=password='app-password'
+```
+
+The manifests in [k8s/dedicated/](k8s/dedicated/) already wire it:
+
+```yaml
+env:
+  - name: INVOICE_SMTP_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: invoice-smtp
+        key: password
+        optional: true   # without the Secret: smtp.password from company.yaml
+```
+
+Rotate the credential by patching the Secret — no file on any volume
+changes: `kubectl patch secret invoice-smtp -p '{"stringData":{"password":"new"}}'`.
+Leave `smtp.password` out of `company.yaml` entirely when using the
+Secret; the manifests declare the variable `optional`, so a deployment
+without the Secret simply falls back to the password in
+`company.yaml`.
+
+On plain container hosts, the [container-compose.yaml](container-compose.yaml)
+passes `INVOICE_SMTP_PASSWORD` from the host environment through:
+`export INVOICE_SMTP_PASSWORD='app-password'` (or put it in an
+untracked `.env` file next to the compose file).
+
+Prefer a file over an environment variable? Mount a Secret as the
+`company.local.yaml` override on the company volume — it layers on top
+of `company.yaml` per key, so it may contain nothing but the
+credential:
+
+```yaml
+# the Secret's company.local.yaml — mounted at
+# /data/company/company.local.yaml in the generator pods
+smtp:
+  password: "app-password"
 ```
 
 The message is assembled from the invoice's own language (subject

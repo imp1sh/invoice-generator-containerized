@@ -63,6 +63,22 @@ spec:
                   value: /data/invoices
                 - name: INVOICE_OUT_DIR
                   value: /data/out
+                # The SMTP relay password from a Secret — it never has
+                # to be written into company.yaml or any other file.
+                # Create it once:
+                #   kubectl create secret generic invoice-smtp \
+                #     --from-literal=password='app-password'
+                # INVOICE_SMTP_PASSWORD overrides smtp.password from
+                # company.yaml. optional: without the Secret the
+                # variable stays unset and the password from company.yaml
+                # applies (remove smtp.password there when using the
+                # Secret).
+                - name: INVOICE_SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: invoice-smtp
+                      key: password
+                      optional: true
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

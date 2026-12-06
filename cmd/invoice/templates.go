@@ -74,7 +74,10 @@ smtp:
   # port: 587                  # default 587
   # encryption: starttls       # starttls (default) | tls (implicit, e.g. port 465) | none
   # username: rechnung@mycompany.de
-  # password: "app-password"
+  # password: "app-password"   # TIP: instead of any file, inject the
+  #                            # credential via the environment variable
+  #                            # INVOICE_SMTP_PASSWORD (e.g. a Kubernetes
+  #                            # secretKeyRef); it overrides this value.
   # from: "My Company GmbH <rechnung@mycompany.de>"   # default: company.email
   # bcc: [archive@mycompany.de]                       # optional audit copy
 

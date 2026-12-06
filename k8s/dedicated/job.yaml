@@ -48,6 +48,15 @@ spec:
               value: /data/invoices
             - name: INVOICE_OUT_DIR
               value: /data/out
+            # The SMTP password from the invoice-smtp Secret; see
+            # cronjob.yaml for how to create it. Falls back to
+            # smtp.password in company.yaml when the Secret is absent.
+            - name: INVOICE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: invoice-smtp
+                  key: password
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

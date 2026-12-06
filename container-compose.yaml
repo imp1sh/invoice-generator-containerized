@@ -41,6 +41,11 @@ x-invoice: &invoice
     INVOICE_PRODUCTS_DIR: /data/products
     INVOICE_INVOICES_DIR: /data/invoices
     INVOICE_OUT_DIR: /data/out
+    # The SMTP relay password from the host environment (from any
+    # secret manager or an .env file): it overrides smtp.password from
+    # company.yaml, so the credential never has to live in any file.
+    # Empty/unset falls back to company.yaml.
+    INVOICE_SMTP_PASSWORD: ${INVOICE_SMTP_PASSWORD:-}
   volumes:
     # Sender config, read-only: company.yaml plus logo, paperless.yaml
     # and company.local.yaml next to it.

@@ -233,13 +233,17 @@ E-INVOICE
   Mandatory in DE: reception since 2025, sending B2B from 2027-2028
 
 ENVIRONMENT VARIABLES
-  INVOICE_DATA_DIR          Base directory: company.yaml, customers/,
+  INVOICE_DATA_DIR          Base directory: company/, customers/,
                             products/, invoices/, out/ below it
   INVOICE_COMPANY           Company config file (like -company)
   INVOICE_CUSTOMERS_DIR     Customer files directory
   INVOICE_PRODUCTS_DIR      Product files directory
   INVOICE_INVOICES_DIR      Definition directory for run-due
   INVOICE_OUT_DIR           Output directory for generated PDFs
+  INVOICE_SMTP_PASSWORD     Overrides smtp.password from company.yaml —
+                            inject the relay credential from a secret
+                            manager (Kubernetes secretKeyRef) instead of
+                            writing it into any config file
   INVOICE_CHROME            Path to a specific Chrome/Chromium/Edge binary
   INVOICE_FONT_REGULAR      Path to a TTF font for the built-in renderer
   INVOICE_FONT_BOLD         Path to the matching bold TTF font
@@ -541,6 +545,7 @@ func handleGenerate(docType config.DocType, args []string) {
 	// Delivery by email is part of issuance: everything needed must be
 	// in place before the invoice is generated — a marked invoice must
 	// never silently go undelivered.
+	applySMTPEnv(cfg)
 	if cfg.Mail.Enabled || *fl.mail {
 		if err := validateMailDelivery(cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -588,6 +593,20 @@ func handleGenerate(docType config.DocType, args []string) {
 // snapshotPathFor is the resolved-snapshot sidecar path of a PDF path.
 func snapshotPathFor(pdfPath string) string {
 	return outputStem(pdfPath) + ".yaml"
+}
+
+// applySMTPEnv lets INVOICE_SMTP_PASSWORD override the relay password
+// from company.yaml — the deployment-friendly way to inject the
+// credential from a secret manager (Kubernetes secretKeyRef, Docker -e,
+// systemd Environment=) without ever writing it into company.yaml or a
+// definition file. It applies after all config layers, so the
+// environment wins over every file, and it never turns a missing relay
+// into a working one: without an smtp: block the run still fails with
+// the relay-missing error.
+func applySMTPEnv(cfg *config.Config) {
+	if p := os.Getenv("INVOICE_SMTP_PASSWORD"); p != "" && cfg.Smtp != nil {
+		cfg.Smtp.Password = p
+	}
 }
 
 // validateMailDelivery checks that everything needed to deliver the
@@ -930,6 +949,7 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 	if err := config.Resolve(cfg, config.Dirs{Customers: dirs.Customers, Products: dirs.Products}); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
+	applySMTPEnv(cfg)
 
 	for _, period := range due {
 		// Fresh copy per period: the shared Items slice is only read.
@@ -1038,7 +1058,7 @@ func handleSend(args []string) {
 		os.Exit(1)
 	}
 	stem := outputStemFor(arg)
-	snapshotPath, pdfPath := stem+".yaml", stem+".pdf"
+	var snapshotPath, pdfPath string
 	switch strings.ToLower(filepath.Ext(arg)) {
 	case ".yaml", ".yml":
 		snapshotPath, pdfPath = arg, stem+".pdf"
@@ -1075,6 +1095,7 @@ func handleSend(args []string) {
 		fmt.Fprintln(os.Stderr, "Error: the snapshot does not request email delivery (mail: true missing) — nothing to send")
 		os.Exit(1)
 	}
+	applySMTPEnv(cfg)
 	if err := validateMailDelivery(cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

@@ -17,6 +17,12 @@ from below.
 ## Dedicated layout
 
 ```bash
+# 0. The SMTP relay password (only when invoices are emailed, see the
+#    README section "The relay password from a Secret") — it never
+#    lives in any file on the volumes:
+kubectl create secret generic invoice-smtp \
+  --from-literal=password='app-password'
+
 # 1. The five data volumes (company, customers, products, invoices, out)
 kubectl apply -f dedicated/volumes.yaml
 
@@ -86,6 +92,12 @@ generated.
 | `/data/invoices` | invoice definitions, incl. recurring schedules | populate pod only |
 | `/data/out` | generated PDFs + resolved snapshots (the archive) | the generator |
 | `/tmp` | Chrome profile, font caches, staging files (emptyDir) | the generator |
+
+The SMTP relay password is not a mount but an environment variable:
+the manifests inject `INVOICE_SMTP_PASSWORD` from the `invoice-smtp`
+Secret (`optional: true`) — it overrides `smtp.password` from
+`company.yaml`, so the credential never has to live in a file. Without
+the Secret, the password in `company.yaml` applies.
 
 The resolved snapshots in `/data/out` are the archive that makes
 recurring invoices idempotent and carries the `YYYY-NNN` numbering — do

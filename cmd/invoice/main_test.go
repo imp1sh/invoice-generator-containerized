@@ -1153,6 +1153,7 @@ type fakeRelay struct {
 	mu       sync.Mutex
 	payloads []string
 	envelope []string
+	auth     []string
 }
 
 func startFakeRelay(t *testing.T) *fakeRelay {
@@ -1204,7 +1205,9 @@ func (r *fakeRelay) handle(conn net.Conn) {
 		verb := strings.ToUpper(trimmed)
 		switch {
 		case strings.HasPrefix(verb, "EHLO"), strings.HasPrefix(verb, "HELO"):
-			fmt.Fprintf(conn, "250-fake.local\r\n250 8BITMIME\r\n")
+			// Advertise AUTH so net/smtp attempts the credentials when a
+			// username is configured.
+			fmt.Fprintf(conn, "250-fake.local\r\n250-8BITMIME\r\n250 AUTH PLAIN\r\n")
 		case strings.HasPrefix(verb, "MAIL FROM:"):
 			r.mu.Lock()
 			r.envelope = append(r.envelope, trimmed[10:])
@@ -1219,6 +1222,11 @@ func (r *fakeRelay) handle(conn net.Conn) {
 			inData = true
 			payload.Reset()
 			fmt.Fprintln(conn, "354 go ahead")
+		case strings.HasPrefix(verb, "AUTH"):
+			r.mu.Lock()
+			r.auth = append(r.auth, trimmed)
+			r.mu.Unlock()
+			fmt.Fprintln(conn, "235 authenticated")
 		case verb == "QUIT":
 			fmt.Fprintln(conn, "221 bye")
 			return
@@ -1235,10 +1243,10 @@ func (r *fakeRelay) messages() []string {
 	return append([]string(nil), r.payloads...)
 }
 
-func (r *fakeRelay) recipients() []string {
+func (r *fakeRelay) authLines() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]string(nil), r.envelope...)
+	return append([]string(nil), r.auth...)
 }
 
 // mailDataDir builds the data volume with the company config (including
@@ -1595,4 +1603,69 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// TestCLISMTPPasswordFromEnv proves the deployment path for the relay
+// credential: company.yaml may carry a decoy (or outdated) password,
+// but INVOICE_SMTP_PASSWORD — injected from a secret manager, e.g. a
+// Kubernetes secretKeyRef — wins and is what the relay authenticates
+// with.
+func TestCLISMTPPasswordFromEnv(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-042
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+
+	// The company config authenticates as relay-user with a password
+	// written in the file — the decoy that must NOT reach the relay.
+	host, portStr, _ := net.SplitHostPort(relay.ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	company := fmt.Sprintf(`
+company:
+  name: "Test GmbH"
+  email: "billing@test.example"
+language: "en"
+smtp:
+  host: "%s"
+  port: %d
+  encryption: none
+  username: relay-user
+  password: "decoy-from-file"
+  from: "billing@test.example"
+vat:
+  liable: false
+`, host, port)
+	if err := os.WriteFile(filepath.Join(data, "company.yaml"), []byte(company), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The credential from the environment — like a secretKeyRef.
+	env = append(env, "INVOICE_SMTP_PASSWORD=from-secret-manager")
+
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if len(relay.messages()) != 1 {
+		t.Fatalf("the relay received %d messages, want 1", len(relay.messages()))
+	}
+
+	// The relay saw an AUTH PLAIN with the environment password, not
+	// the decoy from the file.
+	want := base64.StdEncoding.EncodeToString([]byte("\x00relay-user\x00from-secret-manager"))
+	auths := relay.authLines()
+	if len(auths) != 1 || !strings.Contains(auths[0], want) {
+		t.Errorf("the relay must authenticate with the environment password:\nAUTH seen: %v\nwant: %s", auths, want)
+	}
+	if strings.Contains(auths[0], base64.StdEncoding.EncodeToString([]byte("decoy-from-file"))) {
+		t.Error("the decoy password from company.yaml must not be sent")
+	}
 }
