@@ -571,3 +571,37 @@ func TestHTMLLabelsTaxNumberAndStatus(t *testing.T) {
 		t.Error("status label is not localized")
 	}
 }
+
+func TestChromeNoSandbox(t *testing.T) {
+	tests := []struct {
+		name     string
+		euid     int
+		envValue string
+		// On non-Windows platforms root forces the sandbox off regardless
+		// of the environment; on Windows it never turns off (no sandbox
+		// path there at all).
+		wantOff bool
+	}{
+		{name: "unprivileged without env keeps sandbox", euid: 1000, envValue: "", wantOff: false},
+		{name: "unprivileged with off-value 1", euid: 1000, envValue: "1", wantOff: true},
+		{name: "unprivileged with off-value true", euid: 1000, envValue: "true", wantOff: true},
+		{name: "unprivileged with off-value yes", euid: 1000, envValue: "yes", wantOff: true},
+		{name: "unprivileged with unrelated value keeps sandbox", euid: 1000, envValue: "0", wantOff: false},
+		{name: "unprivileged with garbage keeps sandbox", euid: 1000, envValue: "maybe", wantOff: false},
+		{name: "root always off", euid: 0, envValue: "", wantOff: true},
+		{name: "root with off-value", euid: 0, envValue: "1", wantOff: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// The root cases only hold on non-Windows platforms, where
+			// running as root forces the inner sandbox off.
+			if tc.euid == 0 && runtime.GOOS == "windows" {
+				tc.wantOff = false
+			}
+			if got := chromeNoSandbox(tc.euid, tc.envValue); got != tc.wantOff {
+				t.Errorf("chromeNoSandbox(euid=%d, env=%q) = %v, want %v",
+					tc.euid, tc.envValue, got, tc.wantOff)
+			}
+		})
+	}
+}

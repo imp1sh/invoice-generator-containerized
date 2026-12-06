@@ -37,6 +37,21 @@ func DefaultTemplate() string {
 // the built-in renderer. Real Chrome failures are reported as errors.
 var ErrChromeNotFound = errors.New("Chrome/Chromium/Edge not found – install one, set INVOICE_CHROME, or use -fpdf flag")
 
+// chromeNoSandbox decides whether Chrome runs without its inner sandbox.
+// As root it must (Chrome refuses its sandbox when running as root); an
+// operator can opt in explicitly for hosts that block unprivileged user
+// namespaces (Talos Linux sets user.max_user_namespaces=0, so the userns
+// sandbox can never start there — the container boundary then provides
+// the isolation). Any other value keeps the sandbox enabled.
+func chromeNoSandbox(euid int, envValue string) bool {
+	noSandbox := runtime.GOOS != "windows" && euid == 0
+	switch envValue {
+	case "1", "true", "yes":
+		noSandbox = true
+	}
+	return noSandbox
+}
+
 // chromeTimeout bounds how long headless Chrome may run for a single
 // PDF render, so a stuck/hanging browser process cannot block indefinitely.
 const chromeTimeout = 60 * time.Second
@@ -526,8 +541,12 @@ func FromTemplate(ctx context.Context, cfg *config.Config, loc *locale.Locale, d
 		chromedp.DisableGPU,
 	)
 	// Chrome refuses to start its sandbox as root (common in containers).
-	// Only relax the sandbox in that specific, already-unprivileged-boundary case.
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
+	// Only relax the sandbox in that specific, already-unprivileged-boundary
+	// case — or when the operator explicitly opts in: hosts that disable
+	// unprivileged user namespaces (e.g. Talos Linux sets
+	// user.max_user_namespaces=0) cannot run the userns sandbox at all,
+	// and in a container the pod boundary replaces Chrome's inner sandbox.
+	if chromeNoSandbox(os.Geteuid(), os.Getenv("INVOICE_CHROME_NO_SANDBOX")) {
 		allocOpts = append(allocOpts, chromedp.NoSandbox)
 	}
 

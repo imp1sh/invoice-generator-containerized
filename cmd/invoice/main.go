@@ -245,6 +245,10 @@ ENVIRONMENT VARIABLES
                             manager (Kubernetes secretKeyRef) instead of
                             writing it into any config file
   INVOICE_CHROME            Path to a specific Chrome/Chromium/Edge binary
+  INVOICE_CHROME_NO_SANDBOX  "1" disables Chrome's inner sandbox. Opt-in for
+                            hosts that block unprivileged user namespaces
+                            (e.g. Talos: user.max_user_namespaces=0) — the
+                            pod/container boundary then provides isolation
   INVOICE_FONT_REGULAR      Path to a TTF font for the built-in renderer
   INVOICE_FONT_BOLD         Path to the matching bold TTF font
 
