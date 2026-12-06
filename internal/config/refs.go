@@ -186,12 +186,16 @@ func loadConfigFile(path string, v any) error {
 // MarshalSnapshot serializes a resolved Config as a reproducible
 // snapshot: everything the invoice was generated from, fully inlined.
 // The schedule is dropped — a snapshot is one concrete invoice, never a
-// recurring definition again. Together with the e-invoice flag and the
-// recurring provenance it makes every generated invoice re-renderable
-// byte-for-byte, even after customer or product files change.
+// recurring definition again — and so is the smtp: relay: it carries
+// the password and belongs to the sender's environment (company.yaml),
+// not to the invoice. Together with the e-invoice flag, the delivery
+// request (mail:) and the recurring provenance it makes every
+// generated invoice re-renderable byte-for-byte, even after customer or
+// product files change.
 func MarshalSnapshot(cfg *Config) ([]byte, error) {
 	snap := *cfg
 	snap.Schedule = nil
+	snap.Smtp = nil
 	out, err := yaml.Marshal(&snap)
 	if err != nil {
 		return nil, err

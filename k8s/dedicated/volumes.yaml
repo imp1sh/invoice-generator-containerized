@@ -1,9 +1,16 @@
-# Dedicated mounts: one volume per data category
+# Dedicated mounts: one volume per category
 
-# Four persistent volumes, one per concern. The customers, products and
-# definitions volumes are read-only in the generator pods (only the
-# populate pod and your maintenance work write them); only the output
-# volume is written by the generator. Sizes are starting points.
+# Five persistent volumes, one per concern: the company config, the
+# reference data (customers, products), the invoice definitions and the
+# generated output. The generator pods mount company, customers, products
+# and invoices read-only (only the populate pod and your maintenance work
+# write them); only the output volume is written by the generator. Sizes
+# are starting points.
+#
+# The company volume holds your sender config — company.yaml plus the
+# assets that belong to it: the logo referenced by `logo:`, an optional
+# company.local.yaml override and paperless.yaml. It carries your bank
+# details, so it lives on a volume, never in the (public) image or repo.
 #
 # Reference keys: a customer is referenced by its FILE NAME without
 # extension ("customer: acme" -> /data/customers/acme.yaml), same for
@@ -12,6 +19,19 @@
 # customers/eu/acme.yaml). Renaming a file changes its key: references
 # to the old name fail loudly at the next generation — past invoices
 # stay valid through their resolved snapshots.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoice-company
+  labels:
+    app.kubernetes.io/name: invoice-generator
+    app.kubernetes.io/component: company-volume
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 16Mi
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -57,7 +77,7 @@ metadata:
   name: invoice-out
   labels:
     app.kubernetes.io/name: invoice-generator
-    app.kubernetes.io/component: output-volume
+    app.kubernetes.io/component: out-volume
 spec:
   accessModes: [ReadWriteOnce]
   resources:

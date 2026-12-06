@@ -5,16 +5,21 @@ package main
 // os.Exit() on error paths.
 
 import (
+	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -1134,4 +1139,460 @@ func TestCLIDefaultsToLocalLayout(t *testing.T) {
 			t.Errorf("local defaults did not resolve %q:\n%s", want, content)
 		}
 	}
+}
+
+// ============================================================
+// Email delivery
+// ============================================================
+
+// fakeRelay is a minimal SMTP server for the end-to-end mail tests: it
+// speaks enough of the protocol for net/smtp and records every message
+// and every envelope recipient.
+type fakeRelay struct {
+	ln       net.Listener
+	mu       sync.Mutex
+	payloads []string
+	envelope []string
+}
+
+func startFakeRelay(t *testing.T) *fakeRelay {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRelay{ln: ln}
+	go r.serve()
+	t.Cleanup(func() { _ = ln.Close() })
+	return r
+}
+
+func (r *fakeRelay) serve() {
+	for {
+		conn, err := r.ln.Accept()
+		if err != nil {
+			return
+		}
+		go r.handle(conn)
+	}
+}
+
+func (r *fakeRelay) handle(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	reader := bufio.NewReader(conn)
+	fmt.Fprintln(conn, "220 fake.local ESMTP")
+	inData := false
+	var payload strings.Builder
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		trimmed := strings.TrimSpace(line)
+		if inData {
+			if trimmed == "." {
+				r.mu.Lock()
+				r.payloads = append(r.payloads, payload.String())
+				r.mu.Unlock()
+				inData = false
+				fmt.Fprintln(conn, "250 OK")
+				continue
+			}
+			payload.WriteString(line)
+			continue
+		}
+		verb := strings.ToUpper(trimmed)
+		switch {
+		case strings.HasPrefix(verb, "EHLO"), strings.HasPrefix(verb, "HELO"):
+			fmt.Fprintf(conn, "250-fake.local\r\n250 8BITMIME\r\n")
+		case strings.HasPrefix(verb, "MAIL FROM:"):
+			r.mu.Lock()
+			r.envelope = append(r.envelope, trimmed[10:])
+			r.mu.Unlock()
+			fmt.Fprintln(conn, "250 OK")
+		case strings.HasPrefix(verb, "RCPT TO:"):
+			r.mu.Lock()
+			r.envelope = append(r.envelope, trimmed[8:])
+			r.mu.Unlock()
+			fmt.Fprintln(conn, "250 OK")
+		case verb == "DATA":
+			inData = true
+			payload.Reset()
+			fmt.Fprintln(conn, "354 go ahead")
+		case verb == "QUIT":
+			fmt.Fprintln(conn, "221 bye")
+			return
+		case verb == "":
+		default:
+			fmt.Fprintln(conn, "250 OK")
+		}
+	}
+}
+
+func (r *fakeRelay) messages() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.payloads...)
+}
+
+func (r *fakeRelay) recipients() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.envelope...)
+}
+
+// mailDataDir builds the data volume with the company config (including
+// the smtp: relay pointed at the fake relay) and one invoice
+// definition. It returns the env wiring INVOICE_DATA_DIR at the volume.
+func mailDataDir(t *testing.T, relay *fakeRelay, definition string) (dir, data string, env []string) {
+	t.Helper()
+	dir = t.TempDir()
+	data = filepath.Join(dir, "data")
+	for sub := range map[string]struct{}{"customers": {}, "products": {}, "invoices": {}, "out": {}} {
+		if err := os.MkdirAll(filepath.Join(data, sub), 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, portStr, _ := net.SplitHostPort(relay.ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	files := map[string]string{
+		"company.yaml": fmt.Sprintf(`
+company:
+  name: "Test GmbH"
+  vat_id: DE123456789
+  email: "billing@test.example"
+language: "en"
+smtp:
+  host: "%s"
+  port: %d
+  encryption: none
+  from: "Test GmbH <billing@test.example>"
+vat:
+  liable: false
+`, host, port),
+		filepath.Join("customers", "acme.yaml"): `
+name: Acme Corp
+email: jane@client.de
+address: Road 1
+zip: "12345"
+city: Munich
+country: DE
+`,
+		filepath.Join("products", "hosting.yaml"): `
+description: Managed Hosting
+unit: month
+price: 89.0
+`,
+	}
+	for path, content := range files {
+		if err := os.WriteFile(filepath.Join(data, path), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-03-acme.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir, data, []string{"INVOICE_DATA_DIR=" + data}
+}
+
+func TestCLIGenerateMailsInvoice(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+
+	msgs := relay.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("the relay received %d messages, want 1", len(msgs))
+	}
+	msg := msgs[0]
+	if !strings.Contains(msg, "To: <jane@client.de>") {
+		t.Errorf("mail not addressed to the customer's email:\n%.200s", msg)
+	}
+	if !strings.Contains(msg, `From: "Test GmbH" <billing@test.example>`) {
+		t.Errorf("mail not sent from the configured sender:\n%.200s", msg)
+	}
+	if !strings.Contains(msg, "Subject: Invoice 2026-001") {
+		t.Errorf("subject must name the invoice:\n%.200s", msg)
+	}
+	pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.pdf"))
+	if len(pdfs) != 1 {
+		t.Fatalf("generated PDF missing: %v", pdfs)
+	}
+	pdfBytes, err := os.ReadFile(pdfs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "Content-Type: application/pdf") {
+		t.Errorf("the PDF attachment is missing:\n%.200s", msg)
+	}
+	enc := base64.StdEncoding.EncodeToString(pdfBytes)
+	// The base64 in the message is line-wrapped (76 columns); compare
+	// against the unwrapped form so the full payload must match.
+	flat := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, msg)
+	if !strings.Contains(flat, enc) {
+		t.Error("the attachment payload does not match the generated PDF")
+	}
+	if !strings.Contains(msg, `attachment; filename="Invoice 2026-001.pdf"`) {
+		t.Errorf("attachment name must be the localized title + number:\n%.400s", msg)
+	}
+
+	// The snapshot records the delivery request — delivery mode is part
+	// of the reproducible invoice.
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	snapshot, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"mail: true", "email: jane@client.de"} {
+		if !strings.Contains(string(snapshot), want) {
+			t.Errorf("snapshot lacks %q:\n%s", want, snapshot)
+		}
+	}
+	if strings.Contains(string(snapshot), "smtp:") {
+		t.Error("the snapshot must not carry the smtp: relay (it holds the password)")
+	}
+}
+
+func TestCLIGenerateMailsCarbonCopies(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-002
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+mail:
+  cc:
+    - billing@client.de
+    - "Accounting <accounting@client.de>"
+`
+	dir, _, env := mailDataDir(t, relay, definition)
+
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if len(relay.messages()) != 1 {
+		t.Fatalf("the relay received %d messages, want 1", len(relay.messages()))
+	}
+	msg := relay.messages()[0]
+	for _, want := range []string{"Cc: <billing@client.de>", `"Accounting" <accounting@client.de>`} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("carbon copy missing (%q):\n%.300s", want, msg)
+		}
+	}
+	// The snapshot keeps the mapping form.
+	snaps, _ := filepath.Glob(filepath.Join(dir, "data", "out", "*2026-002.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	snapshot, _ := os.ReadFile(snaps[0])
+	if !strings.Contains(string(snapshot), "cc:") {
+		t.Errorf("snapshot must keep the cc list:\n%s", snapshot)
+	}
+}
+
+func TestCLIMailFlagForcesDelivery(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-003
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+`
+	dir, _, env := mailDataDir(t, relay, definition)
+
+	// The definition has no mail: request — -mail forces the delivery.
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", "-mail", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if len(relay.messages()) != 1 {
+		t.Fatalf("-mail must force delivery, relay saw %d messages", len(relay.messages()))
+	}
+}
+
+func TestCLIMailFailFast(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+
+	// A definition whose customer has no email address fails BEFORE the
+	// invoice is generated: an invoice marked for delivery must never
+	// silently go undelivered.
+	definition := `
+customer: acme
+invoice:
+  number: 2026-004
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+	if err := os.WriteFile(filepath.Join(data, "customers", "acme.yaml"),
+		[]byte("name: Acme Corp\naddress: Road 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code == 0 || !strings.Contains(stderr, "has no email address") {
+		t.Fatalf("a marked invoice without a customer email must fail before generation, got code=%d stderr=%s", code, stderr)
+	}
+	pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*.pdf"))
+	if len(pdfs) != 0 {
+		t.Errorf("nothing may be generated when delivery cannot work, found %v", pdfs)
+	}
+
+	// No relay configured at all: smtp: missing from company.yaml.
+	definition2 := strings.Replace(definition, "mail: true", "mail: true", 1)
+	_ = definition2
+	dir2, data2, _ := mailDataDir(t, relay, definition)
+	company, err := os.ReadFile(filepath.Join(data2, "company.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutRelay := strings.Split(string(company), "smtp:")[0] + "vat:\n  liable: false\n"
+	if err := os.WriteFile(filepath.Join(data2, "company.yaml"), []byte(withoutRelay), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code = runEnv(t, dir2, []string{"INVOICE_DATA_DIR=" + data2}, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code == 0 || !strings.Contains(stderr, "no SMTP relay is configured") {
+		t.Fatalf("mail without a relay must fail with the setup hint, got code=%d stderr=%s", code, stderr)
+	}
+	pdfs, _ = filepath.Glob(filepath.Join(data2, "out", "*.pdf"))
+	if len(pdfs) != 0 {
+		t.Errorf("nothing may be generated when delivery cannot work, found %v", pdfs)
+	}
+}
+
+func TestCLIRunDueMailsIssuedInvoices(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+schedule:
+  every: month
+  on: 1
+  start: "2026-01-01"
+  end: "2026-02-01"
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+
+	if _, stderr, code := runEnv(t, dir, env, "run-due", "-fpdf"); code != 0 {
+		t.Fatalf("run-due failed: %s", stderr)
+	}
+	// Two due periods (January and February), both delivered.
+	if len(relay.messages()) != 2 {
+		t.Fatalf("the relay received %d messages, want 2 (one per due period)", len(relay.messages()))
+	}
+	pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*Rechnung*.pdf"))
+	if len(pdfs) != 2 {
+		t.Fatalf("expected 2 generated PDFs, found %v", pdfs)
+	}
+	for _, msg := range relay.messages() {
+		if !strings.Contains(msg, "To: <jane@client.de>") {
+			t.Errorf("a run-due invoice was not addressed to the customer:\n%.200s", msg)
+		}
+	}
+}
+
+func TestCLISendRedelivers(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-009
+  date: "2026-03-01"
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+
+	// Generate the invoice (delivered once)...
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if len(relay.messages()) != 1 {
+		t.Fatalf("initial delivery missing, relay saw %d", len(relay.messages()))
+	}
+
+	// ...then redeliver the exact PDF from its snapshot. The relay being
+	// a fresh count, the message count must be 2 with the same
+	// attachment payload.
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-009.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	if _, stderr, code := runEnv(t, dir, env, "send", snaps[0]); code != 0 {
+		t.Fatalf("send failed: %s", stderr)
+	}
+	if len(relay.messages()) != 2 {
+		t.Fatalf("send must redeliver, relay saw %d messages", len(relay.messages()))
+	}
+	first, second := relay.messages()[0], relay.messages()[1]
+	if !strings.Contains(second, "Subject: Invoice 2026-009") || !strings.Contains(second, "Content-Type: application/pdf") {
+		t.Errorf("the resent message is not the invoice:\n%.300s", second)
+	}
+	// The redelivered attachment is byte-identical: both messages carry
+	// the same base64 payload block boundaries. Compare the first
+	// 200 base64 characters of each application/pdf part.
+	partOf := func(msg string) string {
+		idx := strings.Index(msg, "Content-Type: application/pdf")
+		if idx < 0 {
+			return ""
+		}
+		rest := msg[idx:]
+		from := strings.Index(rest, "\r\n\r\n")
+		if from < 0 {
+			return ""
+		}
+		return rest[from+4 : min(len(rest), from+4+200)]
+	}
+	if partOf(first) != partOf(second) || partOf(first) == "" {
+		t.Error("the redelivered PDF differs from the original attachment")
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

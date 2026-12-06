@@ -17,6 +17,10 @@ recurring invoices run on a Kubernetes CronJob.
 - **Reference-based invoices**: `customer: acme` and `product: hosting`
   resolve against the customers and products volumes — the reference
   key is the **file name** of the customer/product file
+- **Email delivery**: `mail: true` in an invoice definition emails the
+  invoice to the customer when it is issued — via the SMTP relay
+  configured in `company.yaml`, with optional carbon copies; recurring
+  invoices are emailed by the same daily Kubernetes CronJob
 - **Fully reproducible**: every generation writes a resolved snapshot
   YAML next to the PDF — customer, items and prices pinned,
   re-renderable byte-for-byte even after the referenced files change
@@ -46,9 +50,11 @@ git clone https://github.com/imp1sh/invoice-generator-containerized.git
 cd invoice-generator-containerized
 
 # 1. Your sender config: bank details live here, so this file stays on
-#    your machine — the data/ directory is gitignored.
-mkdir -p data
-cat > data/company.yaml <<'EOF'
+#    your machine — the data/ directory is gitignored. company.yaml
+#    lives in its own directory together with the logo and other
+#    sender-side assets.
+mkdir -p data/company
+cat > data/company/company.yaml <<'EOF'
 company:
   name: "My Company GmbH"
   address: "Sample Street 1"
@@ -111,7 +117,7 @@ table below is the single source of truth; it applies to
 
 | Mount | Content | Written by | Environment variable |
 |---|---|---|---|
-| `/data/company.yaml` | your sender config (name, address, bank details, VAT, payment terms) | you, once (never by the generator) | `INVOICE_COMPANY` |
+| `/data/company` | your sender config: `company.yaml` plus its assets (logo, `paperless.yaml`, `company.local.yaml`) | you, once (never by the generator) | `INVOICE_COMPANY` |
 | `/data/customers` | one customer YAML per file | you | `INVOICE_CUSTOMERS_DIR` |
 | `/data/products` | one product YAML per file | you | `INVOICE_PRODUCTS_DIR` |
 | `/data/invoices` | invoice definitions, incl. recurring schedules | you | `INVOICE_INVOICES_DIR` |
@@ -120,12 +126,14 @@ table below is the single source of truth; it applies to
 
 Notes on the mounts:
 
-- **company.yaml is a file mount, not a directory**: it carries your
-  bank details and tax IDs. In compose it is a secret
-  (`./data/company.yaml` → `/run/secrets/company.yaml`, and
-  `INVOICE_COMPANY` points there); in Kubernetes it is a `Secret`
-  mounted at `/data/company.yaml`. It must never live in the image or
-  the (public) repository.
+- **The company config is its own volume, not a Secret**: it carries
+  your bank details and tax IDs, and it must never live in the image
+  or the (public) repository — so it travels on the `company` mount
+  like the other data. `INVOICE_COMPANY` points at
+  `/data/company/company.yaml`; the logo referenced by `logo:`, an
+  optional `company.local.yaml` override and `paperless.yaml` live
+  next to it on that volume. Keep `company.yaml` owner-only (0600) on
+  the volume and let the container run as that same uid.
 - **customers, products and invoices are read-only for the generator.**
   It only ever reads them; populate them once (see the Quick Start and
   the populate manifests/commands). Only `/data/out` and `/tmp` are
@@ -136,7 +144,7 @@ Notes on the mounts:
   older deployment may need a one-time ownership fix:
   ```bash
   docker compose -f container-compose.yaml run --rm --user 0 --entrypoint sh invoice \
-    -c 'chown -R 1000:1000 /data/customers /data/products /data/invoices /data/out'
+    -c 'chown -R 1000:1000 /data/company /data/customers /data/products /data/invoices /data/out'
   ```
 - All six paths can be overridden with the variables above (see also
   `invoice help`); the mounts make a missing volume a loud error
@@ -291,6 +299,68 @@ the PDF, set `zugferd: true` in the definition (or pass `-zugferd`).
 The flag is kept in the resolved snapshot, so the e-invoice is part of
 the reproducible invoice.
 
+### Email delivery — the invoice is mailed when it is issued
+
+Each invoice definition carries its delivery flag. `mail: true` emails
+the invoice to the customer's address when it is issued — by
+`generate`, by `run-due`, and when a snapshot is re-rendered. Carbon
+copies to further receivers are part of the request:
+
+```yaml
+customer: acme
+invoice: {number: 2026-001, date: "2026-03-01"}
+items:
+  - product: hosting
+mail: true                  # → email to customers/acme.yaml's email:
+# mail:                      # … or, with additional receivers:
+#   cc: [billing@client.de, "Accounting <accounting@client.de>"]
+```
+
+The relay lives once in `company.yaml` — it belongs to the sender, and
+its password must not end up in the invoice definitions or their
+snapshots:
+
+```yaml
+smtp:
+  host: mail.example.com
+  port: 587                  # default 587
+  encryption: starttls       # starttls (default) | tls (implicit, port 465) | none
+  username: rechnung@mycompany.de
+  password: "app-password"   # TIP: keep the real password in company.local.yaml
+  from: "My Company GmbH <rechnung@mycompany.de>"   # default: company.email
+  bcc: [archive@mycompany.de]                       # optional audit copy
+```
+
+The message is assembled from the invoice's own language (subject
+"Invoice 2026-001" / "Rechnung 2026-001", body with number, date, due
+date, total and payment terms) and carries the invoice PDF as the
+attachment, named after the localized title and number. The delivery
+request travels in the resolved snapshot — `mail: true` — so re-rendering
+and resending an invoice keep its delivery mode; the snapshot never
+carries the relay or its password.
+
+Delivery semantics:
+
+- The invoice is emailed when it is issued: `generate`, `quote`,
+  `run-due` — a failed delivery fails the run, so a Kubernetes CronJob
+  reports it. The generated invoice and its snapshot are kept either
+  way; never destroy issued invoices.
+- `-mail` forces delivery for a manual run or a whole `run-due`
+  invocation; `--dry-run` previews which invoices would be sent.
+- Everything needed must be in place before an invoice is generated:
+  a marked invoice without a configured relay, or a customer without an
+  `email:` in its file, fails before anything is written.
+- Resend a generated invoice without regenerating it:
+
+  ```bash
+  docker compose -f container-compose.yaml run --rm invoice \
+    send "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
+  ```
+
+  `invoice send` takes the snapshot (or the PDF — the matching pair is
+  found automatically), reuses the exact PDF from the out volume and
+  delivers it with the recipients from the snapshot.
+
 ### Resolved snapshots — reproducibility
 
 Every generation writes `<PDF name>.yaml` next to the PDF in the out
@@ -339,7 +409,11 @@ archive:
   set `start` to back-fill missed periods after an outage
 - A period with a snapshot is never invoiced twice; a manually
   generated invoice of a scheduled definition is marked with its period
-- `--dry-run` prints what would be generated without writing anything
+- `--dry-run` prints what would be generated (and emailed) without
+  writing anything
+- Definitions with `mail: true` are emailed on issue; a failed delivery
+  fails the run while keeping the invoice — redeliver with
+  `invoice send <snapshot>` (see [Email delivery](#email-delivery--the-invoice-is-mailed-when-it-is-issued))
 
 `on` must not be set for `every: day` and `every: year` (for the
 latter, the date comes from `start`). Do not rename a recurring
@@ -367,25 +441,21 @@ Two manifest sets in [k8s/](k8s/) share the data layout described in
 [Mounts](#mounts):
 
 - **[k8s/dedicated/](k8s/dedicated/)** — one volume per category
-  (customers, products, invoices, out) plus the company config as a
-  `Secret`; the input volumes are mounted read-only, only `out` is
-  writable. Recommended layout.
+  (company, customers, products, invoices, out); the input volumes are
+  mounted read-only, only `out` is writable. Recommended layout.
 - **[k8s/single-volume/](k8s/single-volume/)** — one PVC at `/data`.
   Simpler; the whole data directory is writable by the generator.
 
 ```bash
-# the company Secret (bank details — never in git or the image)
-kubectl create secret generic invoice-company \
-  --from-file=company.yaml=/path/to/your/company.yaml
-
-# the data volumes and the populate helper
+# the five data volumes and the populate helper
 kubectl apply -f k8s/dedicated/volumes.yaml
 kubectl apply -f k8s/dedicated/populate.yaml
 POD=$(kubectl get pod -l job-name=invoice-populate -o jsonpath='{.items[0].metadata.name}')
-kubectl cp customers "$POD:/data/"           # your customers/ directory
+kubectl cp company.yaml "$POD:/data/company/company.yaml"  # your sender config
+kubectl cp customers "$POD:/data/"                        # your customers/ directory
 kubectl cp products  "$POD:/data/"
 kubectl cp invoices "$POD:/data/"
-kubectl exec -it "$POD" -- ls -R /data       # verify
+kubectl exec -it "$POD" -- ls -R /data                    # verify
 kubectl delete job invoice-populate
 
 # the daily CronJob, plus one-shot generation when needed
@@ -419,11 +489,11 @@ rebuilds. All commands below assume the dedicated mounts from
 docker run --rm \
   --read-only --tmpfs /tmp \
   -v invoice-out:/data/out \
+  -v "$PWD/data/company:/data/company:ro" \
   -v "$PWD/data/customers:/data/customers:ro" \
   -v "$PWD/data/products:/data/products:ro" \
   -v "$PWD/data/invoices:/data/invoices:ro" \
-  -v "$PWD/data/company.yaml:/run/secrets/company.yaml:ro" \
-  -e INVOICE_COMPANY=/run/secrets/company.yaml \
+  -e INVOICE_COMPANY=/data/company/company.yaml \
   ghcr.io/imp1sh/invoice-generator-containerized:latest \
   generate /data/invoices/2026-03-acme.yaml
 ```
@@ -435,7 +505,8 @@ The most useful commands inside the container:
 | `generate <definition.yaml>` | render one invoice (references resolved) |
 | `generate /data/out/<snapshot>.yaml` | re-render an invoice from its snapshot |
 | `quote <quote.yaml>` | render a quote (Angebot) |
-| `run-due [--dry-run]` | generate/preview due recurring invoices |
+| `run-due [--dry-run]` | generate/preview due recurring invoices (emailed per `mail: true`) |
+| `send <snapshot.yaml \| invoice.pdf>` | (re)send a generated invoice by email |
 | `init customer [name]` / `init product [name]` | scaffold files (run inside the target volume, e.g. `cd /data/customers && invoice init customer acme`) |
 | `init invoice` / `init quote` | scaffold a definition (references the acme/hosting sample files) |
 | `init template` | extract the HTML template for customization |
@@ -476,13 +547,14 @@ under `format:`.
 ## Project structure
 
 ```
-cmd/invoice/            CLI: generate, quote, run-due, init
+cmd/invoice/            CLI: generate, quote, run-due, send, init
 internal/config/        schema, loading, reference resolution, schedules
 internal/locale/        language labels, number/currency/date formatting
 internal/render/        HTML template + headless Chromium → PDF
 internal/pdfgen/        built-in fpdf renderer (fallback)
 internal/zugferd/       Factur-X / ZUGFeRD CII XML generation
 internal/pdfattach/     embeds the Factur-X XML into the PDF
+internal/mail/           SMTP delivery of issued invoices
 internal/paperless/     Paperless-ngx REST API upload
 Dockerfile              Alpine + Chromium + the static binary
 container-compose.yaml  reference deployment for plain container hosts
@@ -496,8 +568,10 @@ including the mount layouts, reference keys and the run-due workflow.
 ## Security & privacy
 
 Local-first and offline-by-default: the tool never phones home; the
-only network request it ever makes is the explicit, opt-in `-paperless`
-upload. See [SECURITY.md](SECURITY.md) for the full policy. In short:
+only traffic it ever generates is the explicit, opt-in `-paperless`
+upload and the email delivery of invoices you marked `mail: true` —
+both to servers you configure yourself. See [SECURITY.md](SECURITY.md)
+for the full policy. In short:
 
 - Generated files that contain personal or financial data (PDFs, HTML,
   ZUGFeRD XML, snapshots) are written with owner-only permissions
@@ -509,7 +583,8 @@ upload. See [SECURITY.md](SECURITY.md) for the full policy. In short:
 - The image contains no business data; the repository and the GHCR
   images are public, so customers, products and invoice definitions
   live only on the mounted volumes, and the company config (bank
-  details) is a Secret.
+  details) lives on the company volume — never in the image, the repo
+  or a manifest.
 - Dependencies are scanned continuously via Dependabot, `govulncheck`,
   CodeQL and gitleaks; the published image is scanned weekly by Trivy.
 

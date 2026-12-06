@@ -1,28 +1,23 @@
-# One-time helper pod to populate the data volumes. It holds all four
+# One-time helper pod to populate the data volumes. It holds all five
 # volumes mounted read-write and sleeps, so you can copy your data in
 # from your workstation while it runs:
 #
 #   kubectl apply -f populate.yaml
-#   kubectl wait --for=condition=ready pod -l job-name=invoice-populate --timeout=60s
-#   kubectl cp company.yaml            invoice-populate-xxxxx:/data/company.yaml      # NO — see below!
-#
-# The company config goes into the Secret, NOT into a volume:
-#   kubectl create secret generic invoice-company \
-#     --from-file=company.yaml=/path/to/your/company.yaml
-#
-# The data volumes (customers, products, invoices):
 #   POD=$(kubectl get pod -l job-name=invoice-populate -o jsonpath='{.items[0].metadata.name}')
-#   kubectl cp customers/acme.yaml   "$POD:/data/customers/acme.yaml"
-#   kubectl cp products/hosting.yaml "$POD:/data/products/hosting.yaml"
-#   kubectl cp invoices/*.yaml       "$POD:/data/invoices/"
 #
-# A directory at a time works too:
-#   kubectl cp customers "$POD:/data/"
-#   kubectl cp products "$POD:/data/"
-#   kubectl cp invoices "$POD:/data/"
+#   The company config (bank details) and its assets go onto the
+#   company volume:
+#     kubectl cp company.yaml  "$POD:/data/company/company.yaml"
+#     kubectl cp logo.png     "$POD:/data/company/logo.png"
+#     kubectl cp paperless.yaml "$POD:/data/company/paperless.yaml"   # optional
 #
-# Then verify inside the pod:
-#   kubectl exec -it "$POD" -- ls -R /data
+#   The reference data and the invoice definitions:
+#     kubectl cp customers "$POD:/data/"
+#     kubectl cp products  "$POD:/data/"
+#     kubectl cp invoices  "$POD:/data/"
+#
+#   Then verify inside the pod:
+#     kubectl exec -it "$POD" -- ls -R /data
 #
 # The pod terminates after an hour; delete it earlier with:
 #   kubectl delete job invoice-populate
@@ -70,6 +65,8 @@ spec:
               cpu: 100m
               memory: 64Mi
           volumeMounts:
+            - name: company
+              mountPath: /data/company
             - name: customers
               mountPath: /data/customers
             - name: products
@@ -81,6 +78,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: company
+          persistentVolumeClaim:
+            claimName: invoice-company
         - name: customers
           persistentVolumeClaim:
             claimName: invoice-customers

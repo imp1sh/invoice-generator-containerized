@@ -64,6 +64,20 @@ vat:
 payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
 
+# Outgoing mail relay: invoices marked for delivery (mail: true in the
+# invoice definition) are emailed through this relay when they are
+# issued. The password is a secret — when this file lives in version
+# control, keep the real credentials in a gitignored
+# company.local.yaml sibling that overrides these keys.
+smtp:
+  # host: mail.example.com
+  # port: 587                  # default 587
+  # encryption: starttls       # starttls (default) | tls (implicit, e.g. port 465) | none
+  # username: rechnung@mycompany.de
+  # password: "app-password"
+  # from: "My Company GmbH <rechnung@mycompany.de>"   # default: company.email
+  # bcc: [archive@mycompany.de]                       # optional audit copy
+
 # Formatting overrides (optional, overrides language defaults)
 # format:
 #   date: "02.01.2006"          # Go date format
@@ -130,6 +144,13 @@ items:
 #   end: "2027-12-31"      # optional: last period
 #   id: acme-hosting       # optional: stable identity across renames
 
+# Email this invoice to the customer when it is issued (the SMTP relay
+# is configured once in company.yaml under smtp:). Uncomment to mark
+# this invoice for delivery, with additional receivers as carbon copies:
+# mail: true
+# mail:
+#   cc: [billing@client.de]
+
 # Notes (shown at the bottom of the invoice)
 # notes: "Thank you for your business."
 `, lang)
@@ -165,6 +186,12 @@ items:
     quantity: 1
     # comment: "January 2026"   # optional sub-line under the position
     # price: 89.00               # optional: override the product price
+
+# Email this quote when it is issued (requires the smtp: relay in
+# company.yaml):
+# mail: true
+# mail:
+#   cc: [billing@client.de]
 
 # Notes (shown at the bottom of the quote)
 # notes: "This quote is non-binding and valid until the date above."

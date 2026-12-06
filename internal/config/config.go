@@ -52,6 +52,100 @@ type Config struct {
 	// definition (and the resolved snapshot) makes an invoice reproducible
 	// including its e-invoice.
 	Zugferd bool `yaml:"zugferd,omitempty" toml:"zugferd"`
+	// Mail is the delivery request: mail: true (or mail: {cc: [...]})
+	// emails the invoice to the customer's address when it is issued,
+	// optionally carbon-copying further addresses. It is kept in the
+	// resolved snapshot, so the delivery mode is part of the
+	// reproducible invoice. The relay itself is configured in
+	// company.yaml under smtp: — never in the definition, whose files and
+	// snapshots are business data, not credentials.
+	Mail MailRequest `yaml:"mail,omitempty" toml:"mail"`
+	// Smtp is the outgoing mail relay from company.yaml (host, port,
+	// credentials). Never written to a resolved snapshot: it carries the
+	// password.
+	Smtp *SMTPConfig `yaml:"smtp,omitempty" toml:"smtp"`
+	// Document records whether a file is an invoice or a quote. Set on
+	// resolved snapshots so re-rendering and resending use the right
+	// labels; empty on definitions (they default to invoices).
+	Document DocType `yaml:"document,omitempty" toml:"document"`
+}
+
+// SMTPConfig is the outgoing mail relay in company.yaml: where and how
+// invoices marked for delivery are sent from. It carries a secret (the
+// password) — when company.yaml lives in version control, keep the
+// real credentials in a gitignored company.local.yaml sibling that
+// overrides these keys.
+type SMTPConfig struct {
+	// Host is the relay host name or IP address.
+	Host string `yaml:"host" toml:"host"`
+	// Port defaults to 587.
+	Port int `yaml:"port" toml:"port"`
+	// Encryption: "starttls" (default, port 587), "tls" (implicit TLS,
+	// e.g. port 465) or "none" (only for a trusted internal relay or
+	// tests; credentials are only ever sent over TLS or to localhost).
+	Encryption string `yaml:"encryption" toml:"encryption"`
+	Username   string `yaml:"username" toml:"username"`
+	Password   string `yaml:"password" toml:"password"`
+	// From is the sender address; "Name <address>" is accepted. Empty
+	// defaults to company.email.
+	From string `yaml:"from" toml:"from"`
+	// BCC receives an audit copy of every sent invoice.
+	BCC []string `yaml:"bcc" toml:"bcc"`
+}
+
+// MailRequest is the per-invoice delivery request. In the invoice
+// definition it is written either as a scalar (mail: true) or as a
+// mapping (mail: {cc: [billing@client.de]}) — both mark the invoice
+// for delivery, the mapping additionally carbon-copies further
+// addresses. A later layer can cancel it again with mail: false.
+type MailRequest struct {
+	// Enabled is set by the YAML unmarshaler whenever a mail: key asks
+	// for delivery (true or the mapping form); mail: false cancels.
+	Enabled bool `yaml:"-" toml:"-"`
+	// CC lists further recipients beyond the customer's address.
+	CC []string `yaml:"cc,omitempty" toml:"cc"`
+}
+
+// UnmarshalYAML accepts the scalar form (mail: true / mail: false) and
+// the mapping form (mail: {cc: [...]}). A custom unmarshaler is
+// required for the scalar form; the mapping form validates its keys
+// strictly, so a typo such as "mail: {c: ...}" fails the run instead of
+// silently dropping a recipient.
+func (m *MailRequest) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		var enabled bool
+		if node.Tag != "!!null" {
+			if err := node.Decode(&enabled); err != nil {
+				return fmt.Errorf("mail must be true/false or a mapping with cc: (line %d)", node.Line)
+			}
+		}
+		*m = MailRequest{Enabled: enabled}
+		return nil
+	case yaml.MappingNode:
+		if err := checkKnownKeys(node, map[string]bool{"cc": true}); err != nil {
+			return err
+		}
+		type alias MailRequest // no methods: decodes the fields without recursing
+		var req alias
+		if err := node.Decode(&req); err != nil {
+			return err
+		}
+		req.Enabled = true // a mapping presence enables delivery
+		*m = MailRequest(req)
+		return nil
+	default:
+		return fmt.Errorf("mail must be true/false or a mapping with cc: (line %d)", node.Line)
+	}
+}
+
+// MarshalYAML writes the compact form back: mail: true when there are
+// no carbon copies, and the mapping with cc: when there are.
+func (m MailRequest) MarshalYAML() (any, error) {
+	if len(m.CC) == 0 {
+		return m.Enabled, nil
+	}
+	return map[string]any{"cc": m.CC}, nil
 }
 
 type Company struct {

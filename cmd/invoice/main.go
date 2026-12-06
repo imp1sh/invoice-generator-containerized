@@ -20,6 +20,7 @@ import (
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
 	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
+	"github.com/imp1sh/invoice-generator-containerized/internal/mail"
 	"github.com/imp1sh/invoice-generator-containerized/internal/paperless"
 	"github.com/imp1sh/invoice-generator-containerized/internal/pdfattach"
 	"github.com/imp1sh/invoice-generator-containerized/internal/pdfgen"
@@ -54,6 +55,7 @@ USAGE
   invoice <invoice.yaml> [flags]          Generate invoice PDF (shorthand for generate)
   invoice quote <quote.yaml> [flags]      Generate quote (Angebot) PDF
   invoice run-due [flags]                 Generate due recurring invoices
+  invoice send <snapshot.yaml|pdf>         Resend a generated invoice by email
   invoice init company [--lang <code>]    Create company config template
   invoice init invoice [--lang <code>]    Create invoice definition template
   invoice init quote [--lang <code>]      Create quote template
@@ -83,6 +85,8 @@ FLAGS (generate, quote, run-due)
   -paperless                Upload the generated PDF to Paperless-ngx
   -paperless-config <path>  Paperless config file (default: paperless.yaml next to the company config)
   -dry-run                  run-due: only print what would be generated
+  -mail                     Email the invoice when it is issued (extends
+                            mail: true / mail: {cc: [...]} in the definition)
 
 RENDERERS
   Default: HTML template → Chrome/Chromium/Edge → PDF (best quality)
@@ -116,6 +120,9 @@ DATA DIRECTORY / REFERENCES
         quantity: 1
         comment: "January 2026"   # optional sub-line on the invoice
     zugferd: true                 # embed the e-invoice XML
+    mail: true                    # email the invoice to the customer
+    # mail:
+    #   cc: [billing@client.de]  # ... with additional receivers
 
   Every generation also writes a resolved snapshot YAML next to the
   PDF: company, customer and items fully inlined, so the invoice is
@@ -126,6 +133,27 @@ DATA DIRECTORY / REFERENCES
   Each directory can be overridden individually: INVOICE_COMPANY,
   INVOICE_CUSTOMERS_DIR, INVOICE_PRODUCTS_DIR, INVOICE_INVOICES_DIR,
   INVOICE_OUT_DIR.
+
+EMAIL DELIVERY
+  An invoice marked for delivery (mail: true, or -mail) is emailed to
+  the customer's address when it is issued — including the invoices
+  run-due generates. The SMTP relay is configured once in company.yaml:
+
+    smtp:
+      host: mail.example.com
+      port: 587                  # default 587
+      encryption: starttls       # starttls (default) | tls | none
+      username: rechnung@mycompany.de
+      password: "app-password"   # TIP: keep it in company.local.yaml
+      from: "My Company GmbH <rechnung@mycompany.de>"  # default: company.email
+      bcc: [archive@mycompany.de]  # optional audit copy
+
+  The mail: request is part of the invoice and its snapshot — a quote
+  snapshot re-rendered with "invoice quote" is mailed as a quote again.
+  A failed delivery keeps the generated invoice and fails the run;
+  redeliver it with:
+
+    invoice send /data/out/"20260301; My Company; Rechnung 2026-001.yaml"
 
 RECURRING INVOICES (run-due)
   A definition with a schedule: block is recurring:
@@ -364,6 +392,7 @@ type generateFlags struct {
 	paperlessFlag   *bool
 	paperlessConfig *string
 	dryRun          *bool
+	mail            *bool
 }
 
 // newGenerateFlagSet declares the flags shared by generate, quote and
@@ -386,6 +415,7 @@ func newGenerateFlagSet(name string) (fs *flag.FlagSet, fl *generateFlags) {
 		paperlessFlag:   fs.Bool("paperless", false, "Upload the generated PDF to Paperless-ngx"),
 		paperlessConfig: fs.String("paperless-config", "", "Paperless config file (default: paperless.yaml next to the company config)"),
 		dryRun:          fs.Bool("dry-run", false, "Only print what would be generated"),
+		mail:            fs.Bool("mail", false, "Email the invoice (overrides/extends mail: in the definition)"),
 	}
 	return fs, fl
 }
@@ -459,6 +489,17 @@ func handleGenerate(docType config.DocType, args []string) {
 		fmt.Printf("Using local override:  %s\n", overridePath)
 	}
 
+	// A resolved snapshot records whether it is an invoice or a quote:
+	// re-rendering and resending use the right labels. Re-check the
+	// quote/zugferd combination against the effective type.
+	if cfg.Document == config.DocQuote {
+		docType = config.DocQuote
+		if *fl.zugferdFlag {
+			fmt.Fprintln(os.Stderr, "Error: -zugferd is only valid for invoices, not quotes (ZUGFeRD/EN 16931 covers invoices only)")
+			os.Exit(1)
+		}
+	}
+
 	if err := prepareDefinition(cfg, docType); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -494,6 +535,19 @@ func handleGenerate(docType config.DocType, args []string) {
 
 	validate(cfg, docType)
 
+	// The snapshot records the document type for re-rendering/resending.
+	cfg.Document = docType
+
+	// Delivery by email is part of issuance: everything needed must be
+	// in place before the invoice is generated — a marked invoice must
+	// never silently go undelivered.
+	if cfg.Mail.Enabled || *fl.mail {
+		if err := validateMailDelivery(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	loc := locale.Resolve(cfg.Language, locale.Formatting{
 		DateFmt:        cfg.Formatting.DateFmt,
 		DecimalSep:     cfg.Formatting.DecimalSep,
@@ -503,7 +557,7 @@ func handleGenerate(docType config.DocType, args []string) {
 		CurrencySpace:  cfg.Formatting.CurrencySpace,
 	})
 
-	if _, err := renderDocument(cfg, docType, loc, renderOptions{
+	outPath, err := renderDocument(cfg, docType, loc, renderOptions{
 		Output:             *fl.outputPath,
 		OutDir:             dirs.Out,
 		ConfigDir:          filepath.Dir(configPath),
@@ -514,10 +568,87 @@ func handleGenerate(docType config.DocType, args []string) {
 		Zugferd:            *fl.zugferdFlag || cfg.Zugferd,
 		Paperless:          *fl.paperlessFlag,
 		PaperlessConfig:    *fl.paperlessConfig,
-	}); err != nil {
+	})
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+
+	// Email the freshly issued invoice to the customer (mail: true in
+	// the definition, or forced via -mail).
+	if cfg.Mail.Enabled || *fl.mail {
+		if err := mailInvoice(cfg, docType, loc, outPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: the invoice was generated but not delivered: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Deliver it manually: invoice send %s\n", snapshotPathFor(outPath))
+			os.Exit(1)
+		}
+	}
+}
+
+// snapshotPathFor is the resolved-snapshot sidecar path of a PDF path.
+func snapshotPathFor(pdfPath string) string {
+	return outputStem(pdfPath) + ".yaml"
+}
+
+// validateMailDelivery checks that everything needed to deliver the
+// invoice by email is configured: the SMTP relay from company.yaml and
+// the customer's email address.
+func validateMailDelivery(cfg *config.Config) error {
+	if cfg.Smtp == nil || cfg.Smtp.Host == "" {
+		return fmt.Errorf("the invoice is marked for delivery (mail: true) but no SMTP relay is configured — set the smtp: block in company.yaml")
+	}
+	if err := mail.Validate(cfg.Smtp, cfg.Company.Email); err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg.Customer.Email) == "" {
+		return fmt.Errorf("customer %q has no email address — add an email: to the customer file %q", cfg.Customer.Name, "customers/<name>.yaml")
+	}
+	return nil
+}
+
+// mailInvoice sends the generated invoice PDF to the customer. The
+// subject and body follow the invoice's language; the message carries
+// the invoice PDF as its attachment and the carbon copies from the
+// definition (mail: {cc: [...]}) and company.yaml (smtp: bcc:).
+func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale, pdfPath string) error {
+	pdf, err := os.ReadFile(pdfPath)
+	if err != nil {
+		return fmt.Errorf("could not read the generated PDF for delivery: %w", err)
+	}
+	lb := loc.Labels
+	title := lb.InvoiceTitle
+	dateLabel, dateValue := lb.InvoiceDate, cfg.Invoice.Date
+	dueLabel, dueValue := lb.DueDate, cfg.Invoice.DueDate
+	if docType == config.DocQuote {
+		title = lb.QuoteTitle
+		dateLabel, dateValue = lb.QuoteDate, cfg.Invoice.Date
+		dueLabel, dueValue = lb.ValidUntil, cfg.Invoice.ValidUntil
+	}
+	curr := cfg.Currency
+	if curr == "" {
+		curr = "EUR"
+	}
+	net := config.CalcNet(cfg.Items)
+	tax := config.CalcTax(net, cfg.VAT)
+	gross := config.RoundCents(net + tax)
+
+	var body strings.Builder
+	fmt.Fprintf(&body, "%s: %s\n", lb.InvoiceNr, cfg.Invoice.Number)
+	fmt.Fprintf(&body, "%s: %s\n", dateLabel, loc.FormatDate(dateValue))
+	if dueValue != "" {
+		fmt.Fprintf(&body, "%s: %s\n", dueLabel, loc.FormatDate(dueValue))
+	}
+	fmt.Fprintf(&body, "%s: %s\n", lb.Total, loc.FormatCurrency(gross, curr))
+	if cfg.PayTerms != "" {
+		fmt.Fprintf(&body, "\n%s\n", cfg.PayTerms)
+	}
+	fmt.Fprintf(&body, "\n%s\n", cfg.Company.Name)
+
+	subject := fmt.Sprintf("%s %s", title, cfg.Invoice.Number)
+	attachment := fmt.Sprintf("%s %s.pdf", title, cfg.Invoice.Number)
+
+	recipients := []string{cfg.Customer.Email}
+	return mail.Send(cfg.Smtp, cfg.Company.Email, subject, body.String(), attachment, pdf, recipients, cfg.Mail.CC, cfg.Smtp.BCC)
 }
 
 // prepareDefinition validates the schedule of a loaded definition
@@ -811,6 +942,17 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 		}
 		validate(&one, config.DocInvoice)
 
+		// The snapshot records the document type; delivery by email is
+		// part of issuance — validate before generating that everything
+		// needed is configured.
+		one.Document = config.DocInvoice
+		deliver := one.Mail.Enabled || *fl.mail
+		if deliver {
+			if err := validateMailDelivery(&one); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+		}
+
 		loc := locale.Resolve(one.Language, locale.Formatting{
 			DateFmt:        one.Formatting.DateFmt,
 			DecimalSep:     one.Formatting.DecimalSep,
@@ -821,14 +963,18 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 		})
 
 		if *fl.dryRun {
-			fmt.Printf("Would generate %s for %s (period %s, date %s)\n", one.Invoice.Number, path, period.Key, one.Invoice.Date)
+			mailNote := ""
+			if deliver {
+				mailNote = fmt.Sprintf(", mail to %s", one.Customer.Email)
+			}
+			fmt.Printf("Would generate %s for %s (period %s, date %s%s)\n", one.Invoice.Number, path, period.Key, one.Invoice.Date, mailNote)
 			// Register as generated so a dry run lists each missing
 			// period exactly once and numbers the next one.
 			*archive = append(*archive, config.ArchiveEntry{Number: string(one.Invoice.Number), Recurring: one.Recurring})
 			continue
 		}
 
-		if _, err := renderDocument(&one, config.DocInvoice, loc, renderOptions{
+		outPath, err := renderDocument(&one, config.DocInvoice, loc, renderOptions{
 			Output:             *fl.outputPath,
 			OutDir:             dirs.Out,
 			ConfigDir:          filepath.Dir(path),
@@ -839,8 +985,19 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 			Zugferd:            *fl.zugferdFlag || one.Zugferd,
 			Paperless:          *fl.paperlessFlag,
 			PaperlessConfig:    *fl.paperlessConfig,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
+		}
+
+		// Deliver the issued invoice by email — mail: true in the
+		// definition, or every invoice of this run with -mail. A failed
+		// delivery fails the run (the CronJob reports it) but keeps the
+		// generated invoice: deliver it manually with invoice send.
+		if deliver {
+			if err := mailInvoice(&one, config.DocInvoice, loc, outPath); err != nil {
+				return fmt.Errorf("%s: the invoice was generated but not delivered: %w (deliver manually: invoice send %s)", path, err, snapshotPathFor(outPath))
+			}
 		}
 
 		// The generated invoice extends the archive: later periods of
@@ -848,6 +1005,105 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 		*archive = append(*archive, config.ArchiveEntry{Number: string(one.Invoice.Number), Recurring: one.Recurring})
 	}
 	return nil
+}
+
+// handleSend redelivers an already generated invoice by email: it
+// re-uses the exact PDF from the out volume and reads the mail request
+// (recipients, carbon copies) from its resolved snapshot. It is the
+// manual recovery path when a delivery failed — the invoice itself is
+// never regenerated.
+func handleSend(args []string) {
+	fs := flag.NewFlagSet("send", flag.ExitOnError)
+	companyPath := fs.String("company", "", "Company config file (smtp: relay)")
+	customersDir := fs.String("customers-dir", "", "Customer files directory")
+	productsDir := fs.String("products-dir", "", "Product files directory")
+	invoicesDir := fs.String("invoices-dir", "", "Definition directory")
+	outDir := fs.String("out-dir", "", "Output directory")
+	positional := parseInterspersed(fs, args)
+
+	if len(positional) != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: invoice send <snapshot.yaml | invoice.pdf> — resends a generated invoice")
+		os.Exit(1)
+	}
+
+	// The argument is either a resolved snapshot (…​.yaml) or the PDF
+	// itself; the other side of the pair is derived from the stem.
+	arg, err := filepath.Abs(positional[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(arg); err != nil {
+		fmt.Fprintf(os.Stderr, "File not found: %s\n", arg)
+		os.Exit(1)
+	}
+	stem := outputStemFor(arg)
+	snapshotPath, pdfPath := stem+".yaml", stem+".pdf"
+	switch strings.ToLower(filepath.Ext(arg)) {
+	case ".yaml", ".yml":
+		snapshotPath, pdfPath = arg, stem+".pdf"
+	default:
+		snapshotPath, pdfPath = stem+".yaml", arg
+	}
+	if _, err := os.Stat(snapshotPath); err != nil {
+		fmt.Fprintf(os.Stderr, "No resolved snapshot found for %s (expected %s): a snapshot is required to resend an invoice\n", arg, snapshotPath)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(pdfPath); err != nil {
+		fmt.Fprintf(os.Stderr, "No PDF found for %s (expected %s)\n", arg, pdfPath)
+		os.Exit(1)
+	}
+
+	// Layer company.yaml (the SMTP relay, the fallback sender) under
+	// the snapshot (which carries the customer with the email address
+	// and the mail: request with its carbon copies).
+	dirs := resolveDirs(*companyPath, *customersDir, *productsDir, *invoicesDir, *outDir, snapshotPath)
+	cfg := &config.Config{}
+	if dirs.Company != "" {
+		if _, err := os.Stat(dirs.Company); err == nil {
+			if _, err := config.LoadInto(cfg, dirs.Company); err != nil {
+				fmt.Fprintf(os.Stderr, "Error loading company config: %v\n", err)
+				os.Exit(1)
+			}
+		}
+	}
+	if _, err := config.LoadInto(cfg, snapshotPath); err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading snapshot: %v\n", err)
+		os.Exit(1)
+	}
+	if !cfg.Mail.Enabled {
+		fmt.Fprintln(os.Stderr, "Error: the snapshot does not request email delivery (mail: true missing) — nothing to send")
+		os.Exit(1)
+	}
+	if err := validateMailDelivery(cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	loc := locale.Resolve(cfg.Language, locale.Formatting{
+		DateFmt:        cfg.Formatting.DateFmt,
+		DecimalSep:     cfg.Formatting.DecimalSep,
+		ThousandSep:    cfg.Formatting.ThousandSep,
+		CurrencySymbol: cfg.Formatting.CurrencySymbol,
+		CurrencyBefore: cfg.Formatting.CurrencyBefore,
+		CurrencySpace:  cfg.Formatting.CurrencySpace,
+	})
+	if err := mailInvoice(cfg, cfg.Document, loc, pdfPath); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: delivery failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// outputStemFor strips a .pdf/.yaml/.yml extension; mail names its
+// sidecars after the same stem.
+func outputStemFor(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".pdf", ".yaml", ".yml":
+		return strings.TrimSuffix(path, filepath.Ext(path))
+	default:
+		return path
+	}
 }
 
 // earliestPeriodDate returns the scheduled date of the earliest
@@ -1099,6 +1355,8 @@ func main() {
 		handleInit(os.Args[2:])
 	case "generate", "gen":
 		handleGenerate(config.DocInvoice, os.Args[2:])
+	case "send", "mail":
+		handleSend(os.Args[2:])
 	case "run-due":
 		handleRunDue(os.Args[2:])
 	case "quote", "angebot":

@@ -28,9 +28,11 @@ We aim to acknowledge reports within 5 business days.
 `invoice-generator` is a local-first, offline-by-default CLI tool: it
 reads a config file you supply and writes a PDF/XML you asked for. It
 does not run a server, does not phone home, and does not process
-untrusted network input. The one exception is the explicit, opt-in
-`-paperless` flag, which uploads the generated PDF to a Paperless-ngx
-instance you configure yourself. The security-relevant surface is
+untrusted network input. The exceptions — both explicit and opt-in —
+are the `-paperless` flag, which uploads the generated PDF to a
+Paperless-ngx instance you configure yourself, and the email delivery
+of invoices marked `mail: true`, which contacts only the SMTP relay
+configured in your own company.yaml. The security-relevant surface is
 therefore:
 
 - Parsing of YAML/TOML config files (potential resource exhaustion,
@@ -41,6 +43,12 @@ therefore:
 - The optional `-paperless` upload: an outbound HTTPS/HTTP request to a
   user-configured URL, carrying a user-configured API key and the
   generated PDF
+- The opt-in email delivery: an outbound SMTP connection to the relay
+  configured in company.yaml (`smtp:`), carrying the invoice PDF to the
+  customer's address and the carbon copies named in the invoice
+  definition. Credentials from the smtp: block are only ever sent over
+  TLS or to localhost; the relay configuration never lands in an
+  invoice definition or a resolved snapshot
 
 Reports about any of the above are welcome. Reports that require an
 attacker to already control the config file you run the tool against, or

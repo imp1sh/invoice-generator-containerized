@@ -30,7 +30,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
-        # The output volume must be writable by the invoice user.
+        # The volumes must be writable by the invoice user.
         fsGroup: 1000
       containers:
         - name: invoice
@@ -39,7 +39,7 @@ spec:
           args: ["run-due", "--dry-run"]
           env:
             - name: INVOICE_COMPANY
-              value: /data/company.yaml
+              value: /data/company/company.yaml
             - name: INVOICE_CUSTOMERS_DIR
               value: /data/customers
             - name: INVOICE_PRODUCTS_DIR
@@ -63,6 +63,9 @@ spec:
               cpu: "1"
               memory: 1Gi
           volumeMounts:
+            - name: company
+              mountPath: /data/company
+              readOnly: true
             - name: customers
               mountPath: /data/customers
               readOnly: true
@@ -74,13 +77,12 @@ spec:
               readOnly: true
             - name: out
               mountPath: /data/out
-            - name: company
-              mountPath: /data/company.yaml
-              subPath: company.yaml
-              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: company
+          persistentVolumeClaim:
+            claimName: invoice-company
         - name: customers
           persistentVolumeClaim:
             claimName: invoice-customers
@@ -93,8 +95,5 @@ spec:
         - name: out
           persistentVolumeClaim:
             claimName: invoice-out
-        - name: company
-          secret:
-            secretName: invoice-company
         - name: tmp
           emptyDir: {}

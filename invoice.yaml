@@ -24,6 +24,12 @@ items:
     quantity: 2.5
     # price: 95.00   # optional: overrides the product's unit price
 
+# Email this invoice to the customer when it is issued; the SMTP relay
+# lives in company.yaml under smtp:. With additional receivers:
+# mail:
+#   cc: [billing@client.de]
+# mail: true
+
 # Recurring invoice (Kubernetes CronJob runs "invoice run-due" daily):
 # schedule:
 #   every: month        # day | week | month | quarter | year

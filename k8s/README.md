@@ -11,26 +11,23 @@ from below.
 
 | Layout | Use it when |
 |---|---|
-| [dedicated/](dedicated/) | One volume per data category: customers, products, invoice definitions and the generated output, plus the company config as a **Secret** (it carries your bank details — it must not live in the public repo or image). The generator mounts the input volumes **read-only**; only the output volume is writable. |
+| [dedicated/](dedicated/) | One volume per data category: the company config (bank details — never in the public repo or image), customers, products, invoice definitions and the generated output. The generator mounts the input volumes **read-only**; only the output volume is writable. |
 | [single-volume/](single-volume/) | One PVC for everything at `/data`. Simpler for single-node clusters; the whole data dir is writable by the generator. |
 
 ## Dedicated layout
 
 ```bash
-# 1. The company config as a Secret (bank details — never in git)
-kubectl create secret generic invoice-company \
-  --from-file=company.yaml=/path/to/your/company.yaml
-
-# 2. The four data volumes
+# 1. The five data volumes (company, customers, products, invoices, out)
 kubectl apply -f dedicated/volumes.yaml
 
-# 3. Populate the volumes once (helper pod, see its manifest comments)
+# 2. Populate the volumes once (helper pod, see its manifest comments)
 kubectl apply -f dedicated/populate.yaml
 POD=$(kubectl get pod -l job-name=invoice-populate -o jsonpath='{.items[0].metadata.name}')
+kubectl cp company.yaml "$POD:/data/company/company.yaml"   # sender config (bank details)
 kubectl cp customers "$POD:/data/"
 kubectl cp products "$POD:/data/"
 kubectl cp invoices "$POD:/data/"
-kubectl exec -it "$POD" -- ls -R /data        # verify
+kubectl exec -it "$POD" -- ls -R /data                     # verify
 kubectl delete job invoice-populate
 
 # 4. The daily recurring-invoice engine
@@ -76,18 +73,18 @@ recurring definition, or every past period would be re-invoiced).
 The container defaults `INVOICE_DATA_DIR=/data`; the dedicated layout
 additionally pins each directory explicitly via `INVOICE_COMPANY`,
 `INVOICE_CUSTOMERS_DIR`, `INVOICE_PRODUCTS_DIR`, `INVOICE_INVOICES_DIR`
-and `INVOICE_OUT_DIR` — so a missing volume or Secret is a loud error
-instead of the generator silently working with wrong data. An
-explicitly requested but missing company config aborts the run before
-anything is generated.
+and `INVOICE_OUT_DIR` — so a missing volume is a loud error instead of
+the generator silently working with wrong data. An explicitly requested
+but missing company config aborts the run before anything is
+generated.
 
 | Mount | Content | Written by |
 |---|---|---|
+| `/data/company` | your sender config: `company.yaml` plus its assets (logo, `paperless.yaml`, `company.local.yaml`) | populate pod only (read-only in the generator) |
 | `/data/customers` | one customer YAML per file (key = file name) | populate pod only (read-only in the generator) |
 | `/data/products` | one product YAML per file (key = file name) | populate pod only |
 | `/data/invoices` | invoice definitions, incl. recurring schedules | populate pod only |
 | `/data/out` | generated PDFs + resolved snapshots (the archive) | the generator |
-| `/data/company.yaml` | your sender data — mounted from the Secret `invoice-company` | never (Secret) |
 | `/tmp` | Chrome profile, font caches, staging files (emptyDir) | the generator |
 
 The resolved snapshots in `/data/out` are the archive that makes
