@@ -591,6 +591,7 @@ func handleGenerate(docType config.DocType, args []string) {
 			fmt.Fprintf(os.Stderr, "Deliver it manually: invoice send %s\n", snapshotPathFor(outPath))
 			os.Exit(1)
 		}
+		fmt.Println(mailDeliveredLine(cfg))
 	}
 }
 
@@ -1022,6 +1023,7 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 			if err := mailInvoice(&one, config.DocInvoice, loc, outPath); err != nil {
 				return fmt.Errorf("%s: the invoice was generated but not delivered: %w (deliver manually: invoice send %s)", path, err, snapshotPathFor(outPath))
 			}
+			fmt.Println(mailDeliveredLine(&one))
 		}
 
 		// The generated invoice extends the archive: later periods of
@@ -1117,6 +1119,21 @@ func handleSend(args []string) {
 		fmt.Fprintf(os.Stderr, "Error: delivery failed: %v\n", err)
 		os.Exit(1)
 	}
+	fmt.Println(mailDeliveredLine(cfg))
+}
+
+// mailDeliveredLine is the audit line printed after a successful
+// delivery: it names every recipient, so a CronJob log shows exactly
+// which invoices went to whom.
+func mailDeliveredLine(cfg *config.Config) string {
+	line := fmt.Sprintf("Invoice mailed to %s", cfg.Customer.Email)
+	if len(cfg.Mail.CC) > 0 {
+		line += ", cc: " + strings.Join(cfg.Mail.CC, ", ")
+	}
+	if cfg.Smtp != nil && len(cfg.Smtp.BCC) > 0 {
+		line += " (bcc: " + strings.Join(cfg.Smtp.BCC, ", ") + ")"
+	}
+	return line
 }
 
 // outputStemFor strips a .pdf/.yaml/.yml extension; mail names its

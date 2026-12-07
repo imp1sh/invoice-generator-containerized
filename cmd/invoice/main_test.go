@@ -742,8 +742,12 @@ items:
 		t.Fatal(err)
 	}
 	env := []string{"INVOICE_DATA_DIR=" + data}
-	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code != 0 {
 		t.Fatal(stderr)
+	}
+	if !strings.Contains(stdout, "Invoice mailed to jane@client.de") {
+		t.Errorf("the delivery audit line must name the recipient, got: %s", stdout)
 	}
 	snapshots, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
 	if len(snapshots) != 1 {
@@ -1520,8 +1524,13 @@ schedule:
 `
 	dir, data, env := mailDataDir(t, relay, definition)
 
-	if _, stderr, code := runEnv(t, dir, env, "run-due", "-fpdf"); code != 0 {
+	stdout, stderr, code := runEnv(t, dir, env, "run-due", "-fpdf")
+	if code != 0 {
 		t.Fatalf("run-due failed: %s", stderr)
+	}
+	// The audit line names the recipient for every due period.
+	if count := strings.Count(stdout, "Invoice mailed to jane@client.de"); count != 2 {
+		t.Errorf("expected the audit line for 2 due periods, got %d in: %s", count, stdout)
 	}
 	// Two due periods (January and February), both delivered.
 	if len(relay.messages()) != 2 {
