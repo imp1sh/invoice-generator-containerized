@@ -742,12 +742,8 @@ items:
 		t.Fatal(err)
 	}
 	env := []string{"INVOICE_DATA_DIR=" + data}
-	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
-	if code != 0 {
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
 		t.Fatal(stderr)
-	}
-	if !strings.Contains(stdout, "Invoice mailed to jane@client.de") {
-		t.Errorf("the delivery audit line must name the recipient, got: %s", stdout)
 	}
 	snapshots, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
 	if len(snapshots) != 1 {
@@ -1323,8 +1319,13 @@ mail: true
 `
 	dir, data, env := mailDataDir(t, relay, definition)
 
-	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code != 0 {
 		t.Fatalf("generate failed: %s", stderr)
+	}
+	// The audit line names the recipient of the delivery.
+	if !strings.Contains(stdout, "Invoice mailed to jane@client.de") {
+		t.Errorf("the delivery audit line must name the recipient, got: %s", stdout)
 	}
 
 	msgs := relay.messages()
