@@ -1011,7 +1011,7 @@ items:
 
 	// The PDF and the snapshot land in the output volume; the customer
 	// and product references resolved from their volumes.
-	pdfs, _ := filepath.Glob(filepath.Join(out, "*Rechnung 2026-001.pdf"))
+	pdfs, _ := filepath.Glob(filepath.Join(out, "*Rechnung_2026-001.pdf"))
 	if len(pdfs) != 1 {
 		t.Fatalf("expected the PDF in the output volume, found %v", pdfs)
 	}
@@ -1126,7 +1126,7 @@ func TestCLIDefaultsToLocalLayout(t *testing.T) {
 	if _, stderr, code := run(t, dir, "-fpdf", "inv.yaml"); code != 0 {
 		t.Fatalf("local defaults must resolve references without any flags: %s", stderr)
 	}
-	snaps, _ := filepath.Glob(filepath.Join(dir, "*Rechnung L-1.yaml"))
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*Rechnung_L-1.yaml"))
 	if len(snaps) != 1 {
 		t.Fatalf("expected the snapshot next to the definition, found %v", snaps)
 	}

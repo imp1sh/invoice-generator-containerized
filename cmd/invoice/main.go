@@ -155,7 +155,7 @@ EMAIL DELIVERY
   A failed delivery keeps the generated invoice and fails the run;
   redeliver it with:
 
-    invoice send /data/out/"20260301; My Company; Rechnung 2026-001.yaml"
+    invoice send /data/out/20260301_My_Company_GmbH_Rechnung_2026-001.yaml
 
 RECURRING INVOICES (run-due)
   A definition with a schedule: block is recurring:
@@ -1215,11 +1215,15 @@ func renderDocument(cfg *config.Config, docType config.DocType, loc *locale.Loca
 		cfg.Notice = loc.Labels.ReverseCharge
 	}
 
-	// Output path: "YYYYMMDD; <sender company>; Rechnung <nr>.pdf" (or
-	// "Angebot <nr>" for a quote) — YYYYMMDD is the generation date, not
+	// Output path: "YYYYMMDD_<sender company>_Rechnung_<nr>.pdf" (or
+	// "Angebot_<nr>" for a quote) — YYYYMMDD is the generation date, not
 	// the invoice's own "datum" field, so re-running the tool later for
 	// the same invoice number produces a distinctly named file rather
-	// than silently overwriting an earlier draft.
+	// than silently overwriting an earlier draft. Underscores are the
+	// only separators: semicolons are the POSIX shell command separator
+	// (an unquoted name would execute the company as a command) and
+	// spaces force quoting in every script, kubectl cp and shell that
+	// touches the out volume.
 	out := ro.Output
 	if out == "" {
 		prefix := "Rechnung"
@@ -1229,7 +1233,7 @@ func renderDocument(cfg *config.Config, docType config.DocType, loc *locale.Loca
 		created := time.Now().Format("20060102")
 		company := config.SanitizeFilenamePart(cfg.Company.Name)
 		nr := config.SanitizeFilenamePart(string(cfg.Invoice.Number))
-		filename := fmt.Sprintf("%s; %s; %s %s.pdf", created, company, prefix, nr)
+		filename := fmt.Sprintf("%s_%s_%s_%s.pdf", created, company, prefix, nr)
 		if ro.OutDir != "" {
 			out = filepath.Join(ro.OutDir, filename)
 		} else {

@@ -608,7 +608,10 @@ func FindFonts(cfg *Config) (string, string, error) {
 // output directory (path separators, "..", NUL) from a value that is
 // about to be interpolated into a generated filename. The invoice number
 // comes from user-supplied config data, so it must not be trusted as
-// path-safe.
+// path-safe. Whitespace collapses to single underscores: the generated
+// filenames use underscores as their only separator — no spaces (shell
+// quoting hazards) and no semicolons (POSIX command separator: an
+// unquoted reference would execute the company name as a command).
 func SanitizeFilenamePart(s string) string {
 	s = strings.ReplaceAll(s, "\x00", "")
 	s = strings.ReplaceAll(s, "/", "-")
@@ -619,7 +622,9 @@ func SanitizeFilenamePart(s string) string {
 	for _, c := range []string{":", "*", "?", "\"", "<", ">", "|"} {
 		s = strings.ReplaceAll(s, c, "")
 	}
-	s = strings.TrimSpace(s)
+	// Any whitespace run becomes one underscore, so a company like
+	// "My Company GmbH" yields "My_Company_GmbH" in the file name.
+	s = strings.Join(strings.Fields(s), "_")
 	if s == "" {
 		s = "unnamed"
 	}

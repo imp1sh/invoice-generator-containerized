@@ -326,7 +326,11 @@ func TestSanitizeFilenamePart(t *testing.T) {
 		"":                     "unnamed",
 		"  ":                   "unnamed",
 		"foo\x00bar":           "foobar",
-		`Acme: "Best" <Co>?*|`: "Acme Best Co",
+		`Acme: "Best" <Co>?*|`: "Acme_Best_Co",
+		// Whitespace collapses to single underscores: the generated
+		// file names have no spaces, underscores are the only separator.
+		"My Company GmbH":    "My_Company_GmbH",
+		"tabs\tand\n spaces": "tabs_and_spaces",
 	}
 	for in, want := range cases {
 		if got := SanitizeFilenamePart(in); got != want {

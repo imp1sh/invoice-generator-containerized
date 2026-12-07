@@ -96,7 +96,7 @@ docker compose -f container-compose.yaml run --rm invoice \
 docker compose -f container-compose.yaml run --rm --entrypoint sh invoice \
   -c 'ls -la /data/out'
 docker compose -f container-compose.yaml run --rm --entrypoint sh invoice \
-  -c 'cat "/data/out/20260301; My Company; Rechnung 2026-001.pdf"' > invoice.pdf
+  -c 'cat /data/out/20260301_My_Company_GmbH_Rechnung_2026-001.pdf' > invoice.pdf
 
 # 5. Recurring invoices: add a schedule: block (see below), then either
 #    use the Kubernetes CronJob (k8s/) or start the simple daily runner:
@@ -406,7 +406,7 @@ Delivery semantics:
 
   ```bash
   docker compose -f container-compose.yaml run --rm invoice \
-    send "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
+    send /data/out/20260301_My_Company_GmbH_Rechnung_2026-001.yaml
   ```
 
   `invoice send` takes the snapshot (or the PDF — the matching pair is
@@ -423,7 +423,7 @@ generated, even after customer or product files have changed:
 
 ```bash
 docker compose -f container-compose.yaml run --rm invoice \
-  generate "/data/out/20260301; My Company; Rechnung 2026-001.yaml"
+  generate /data/out/20260301_My_Company_GmbH_Rechnung_2026-001.yaml
 ```
 
 The snapshots are also the archive used for automatic numbering and
