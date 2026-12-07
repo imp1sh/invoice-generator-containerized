@@ -120,7 +120,7 @@ DATA DIRECTORY / REFERENCES
         quantity: 1
         comment: "January 2026"   # optional sub-line on the invoice
     zugferd: true                 # embed the e-invoice XML
-    mail: true                    # email the invoice to the customer
+    mail: true                    # email on issue (default: not emailed)
     # mail:
     #   cc: [billing@client.de]  # ... with additional receivers
 
@@ -137,7 +137,9 @@ DATA DIRECTORY / REFERENCES
 EMAIL DELIVERY
   An invoice marked for delivery (mail: true, or -mail) is emailed to
   the customer's address when it is issued — including the invoices
-  run-due generates. The SMTP relay is configured once in company.yaml:
+  run-due generates. Without a mail: key the invoice is NOT emailed:
+  only the PDF and its snapshot are written to the out volume.
+  The SMTP relay is configured once in company.yaml:
 
     smtp:
       host: mail.example.com

@@ -301,10 +301,12 @@ the reproducible invoice.
 
 ### Email delivery — the invoice is mailed when it is issued
 
-Each invoice definition carries its delivery flag. `mail: true` emails
-the invoice to the customer's address when it is issued — by
-`generate`, by `run-due`, and when a snapshot is re-rendered. Carbon
-copies to further receivers are part of the request:
+Each invoice definition carries its delivery flag. **The default is
+off**: without a `mail:` key the invoice is not emailed — only the PDF
+and its snapshot are written to the out volume. `mail: true` emails the
+invoice to the customer's address when it is issued — by `generate`, by
+`run-due`, and when a snapshot is re-rendered. Carbon copies to
+further receivers are part of the request:
 
 ```yaml
 customer: acme
