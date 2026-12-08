@@ -861,6 +861,18 @@ func validate(cfg *config.Config, docType config.DocType) {
 		fmt.Fprintln(os.Stderr, "Error: invoice.number is required (run-due assigns numbers for scheduled definitions)")
 		os.Exit(1)
 	}
+	// numbering.first protects a per-year sequence continued from an
+	// earlier system: a manually chosen YYYY-NNN number below the floor
+	// is rejected. Snapshot re-renders are exempt — an issued invoice
+	// stays reproducible even if the floor is configured later.
+	if cfg.Document == "" && docType == config.DocInvoice {
+		if y, n, ok := config.NumberParts(string(cfg.Invoice.Number)); ok {
+			if floor := cfg.Numbering.First[y]; floor > 0 && n < floor {
+				fmt.Fprintf(os.Stderr, "Error: invoice.number %s is below the configured floor %04d-%03d (numbering.first for %d)\n", cfg.Invoice.Number, y, floor, y)
+				os.Exit(1)
+			}
+		}
+	}
 	if cfg.Invoice.DueDays < 0 {
 		fmt.Fprintln(os.Stderr, "Error: invoice.due_days must not be negative")
 		os.Exit(1)
@@ -1072,7 +1084,7 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 		// Fresh copy per period: the shared Items slice is only read.
 		one := *cfg
 		one.Invoice.Date = period.Date.Format("2006-01-02")
-		one.Invoice.Number = config.DocNumber(config.NextNumber(*archive, period.Date.Year()))
+		one.Invoice.Number = config.DocNumber(config.NextNumber(*archive, period.Date.Year(), one.Numbering.First[period.Date.Year()]))
 		one.Recurring = &config.Recurring{Definition: defID, Period: period.Key}
 		if err := applyDueDays(&one); err != nil {
 			return fmt.Errorf("%s: %w", path, err)

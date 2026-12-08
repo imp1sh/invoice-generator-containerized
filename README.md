@@ -240,6 +240,13 @@ language_overrides:
     payment_method: "Bank transfer"
     notice: "According to § 19 UStG, no VAT is charged."
 
+# Automatic invoice numbers: the first number assigned per year —
+# continue a sequence from an earlier system here (2026-001 … 2026-029
+# in use → the first automatic 2026 number becomes 2026-030).
+numbering:
+  first:
+    2026: 30
+
 format:                       # optional overrides of the language defaults
   decimal_separator: ","
   thousand_separator: "."
@@ -593,6 +600,21 @@ carry no number are skipped — a stray file does no harm).
   leaves it alone afterwards). For a single invoice whose number you
   control, use a definition **without** a schedule — manual generation
   then always produces exactly that number.
+- **Continuing an earlier system.** `numbering.first` in company.yaml
+  sets the first automatically assigned number per year:
+
+  ```yaml
+  numbering:
+    first:
+      2026: 30      # the earlier system used 2026-001 … 2026-029
+  ```
+
+  The first automatic 2026 invoice becomes `2026-030`, then 031, …;
+  years without an entry start at 001. Numbers already above the floor
+  in the archive win (the floor never lowers a sequence), and a manual
+  `YYYY-NNN` number below the floor is rejected — except when
+  re-rendering an issued snapshot, which stays reproducible regardless
+  of later policy changes.
 - **Manual `generate` never checks.** The definition carries
   `invoice.number` and nothing verifies it against the archive —
   distinctness on manually generated invoices is your responsibility.

@@ -16,18 +16,18 @@ func TestNextNumber(t *testing.T) {
 		{Number: "2025-099"},
 		{Number: "A-custom-number"}, // not YYYY-NNN: ignored for numbering
 	}
-	if got := NextNumber(entries, 2026); got != "2026-011" {
+	if got := NextNumber(entries, 2026, 0); got != "2026-011" {
 		t.Errorf("NextNumber(2026) = %s, want 2026-011", got)
 	}
-	if got := NextNumber(entries, 2025); got != "2025-100" {
+	if got := NextNumber(entries, 2025, 0); got != "2025-100" {
 		t.Errorf("NextNumber(2025) = %s, want 2025-100", got)
 	}
-	if got := NextNumber(entries, 2027); got != "2027-001" {
+	if got := NextNumber(entries, 2027, 0); got != "2027-001" {
 		t.Errorf("NextNumber(2027) = %s, want 2027-001", got)
 	}
 	// Numbers with more than three digits keep counting up.
 	entries = append(entries, ArchiveEntry{Number: "2026-999"})
-	if got := NextNumber(entries, 2026); got != "2026-1000" {
+	if got := NextNumber(entries, 2026, 0); got != "2026-1000" {
 		t.Errorf("NextNumber(2026) = %s, want 2026-1000", got)
 	}
 }
@@ -122,5 +122,33 @@ recurring:
 	}
 	if entries[0].Recurring == nil || entries[0].Recurring.Definition != "acme-hosting" || entries[0].Recurring.Period != "2026-03" {
 		t.Errorf("recurring provenance lost: %+v", entries[0].Recurring)
+	}
+}
+
+func TestNextNumberFloor(t *testing.T) {
+	// numbering.first raises a fresh year's start and never lowers a
+	// sequence that is already above it.
+	if got := NextNumber(nil, 2026, 30); got != "2026-030" {
+		t.Errorf("empty archive with floor 30 = %s, want 2026-030", got)
+	}
+	if got := NextNumber(nil, 2026, 0); got != "2026-001" {
+		t.Errorf("empty archive without floor = %s, want 2026-001", got)
+	}
+	entries := []ArchiveEntry{{Number: "2026-005"}, {Number: "2026-040"}}
+	if got := NextNumber(entries, 2026, 30); got != "2026-041" {
+		t.Errorf("archive above the floor = %s, want 2026-041", got)
+	}
+	low := []ArchiveEntry{{Number: "2026-005"}}
+	if got := NextNumber(low, 2026, 30); got != "2026-030" {
+		t.Errorf("archive below the floor = %s, want 2026-030", got)
+	}
+}
+
+func TestNumberParts(t *testing.T) {
+	if y, n, ok := NumberParts("2026-030"); !ok || y != 2026 || n != 30 {
+		t.Errorf("NumberParts(2026-030) = %d, %d, %v", y, n, ok)
+	}
+	if _, _, ok := NumberParts("2026-TEST"); ok {
+		t.Error("NumberParts must reject non-scheme numbers")
 	}
 }

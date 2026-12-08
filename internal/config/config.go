@@ -59,6 +59,8 @@ type Config struct {
 	// with an English invoice then carries English payment terms and an
 	// English tax notice instead of the German ones.
 	LanguageOverrides map[string]LanguageText `yaml:"language_overrides,omitempty" toml:"language_overrides,omitempty"`
+	// Numbering configures the automatic invoice number sequence.
+	Numbering NumberingConfig `yaml:"numbering,omitempty" toml:"numbering,omitempty"`
 	// Mail is the delivery request: mail: true (or mail: {cc: [...]})
 	// emails the invoice to the customer's address when it is issued,
 	// optionally carbon-copying further addresses. It is kept in the
@@ -75,6 +77,18 @@ type Config struct {
 	// resolved snapshots so re-rendering and resending use the right
 	// labels; empty on definitions (they default to invoices).
 	Document DocType `yaml:"document,omitempty" toml:"document"`
+}
+
+// NumberingConfig configures the automatic invoice number sequence.
+type NumberingConfig struct {
+	// First is the first number to assign per year in the YYYY-NNN
+	// scheme. Years not listed start at 001. Use it to continue a
+	// sequence from an earlier system: first: {2026: 30} makes the
+	// first automatically assigned 2026 number 2026-030. The floor
+	// never lowers a sequence — numbers already above it in the archive
+	// win — and manual numbers below it are rejected (issued snapshots
+	// stay re-renderable).
+	First map[int]int `yaml:"first,omitempty" toml:"first"`
 }
 
 // LanguageText is one language's variant of the free-text sender fields

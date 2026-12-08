@@ -86,9 +86,13 @@ var numberPattern = regexp.MustCompile(`^(\d{4})-(\d{3,})$`)
 
 // NextNumber returns the next free invoice number for the given year in
 // the YYYY-NNN scheme: the highest NNN of that year in the archive plus
-// one. A fresh year starts at 001.
-func NextNumber(entries []ArchiveEntry, year int) string {
+// one, but never below the configured floor (numbering.first). A fresh
+// year starts at 001 unless a floor is configured.
+func NextNumber(entries []ArchiveEntry, year, first int) string {
 	max := 0
+	if first > 1 {
+		max = first - 1
+	}
 	for _, e := range entries {
 		m := numberPattern.FindStringSubmatch(e.Number)
 		if m == nil {
@@ -102,6 +106,24 @@ func NextNumber(entries []ArchiveEntry, year int) string {
 		}
 	}
 	return fmt.Sprintf("%04d-%03d", year, max+1)
+}
+
+// NumberParts splits a YYYY-NNN invoice number into its year and
+// sequence value. ok is false for numbers outside the scheme.
+func NumberParts(number string) (year, nnn int, ok bool) {
+	m := numberPattern.FindStringSubmatch(number)
+	if m == nil {
+		return 0, 0, false
+	}
+	y, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	n, err := strconv.Atoi(m[2])
+	if err != nil {
+		return 0, 0, false
+	}
+	return y, n, true
 }
 
 // NumberYear returns the year of a YYYY-NNN invoice number and whether

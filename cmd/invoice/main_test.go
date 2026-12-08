@@ -1913,3 +1913,133 @@ language_overrides:
 		t.Errorf("the mail body contains the German default text, body: %q", body)
 	}
 }
+
+// TestCLIRunDueNumberingFloor: numbering.first continues a per-year
+// sequence from an earlier system — the first automatic number of the
+// year is the configured floor and the sequence increments from there.
+func TestCLIRunDueNumberingFloor(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+	f, err := os.OpenFile(filepath.Join(data, "company.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nnumbering:\n  first:\n    2026: 30\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two bounded 2026 periods: deterministic regardless of the run date.
+	definition := `
+customer: acme
+invoice:
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+schedule:
+  every: month
+  on: 1
+  start: "2026-01-01"
+  end: "2026-02-01"
+`
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-recurring.yaml"), []byte(definition), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+	if _, stderr, code := runEnv(t, dir, env, "run-due", "-fpdf"); code != 0 {
+		t.Fatalf("run-due failed: %s", stderr)
+	}
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-03*.yaml"))
+	if len(snaps) != 2 {
+		t.Fatalf("expected two snapshots, found %v", snaps)
+	}
+	numbers := map[string]bool{}
+	for _, path := range snaps {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"2026-030", "2026-031"} {
+			if strings.Contains(string(b), "number: "+want) {
+				numbers[want] = true
+			}
+		}
+	}
+	if !numbers["2026-030"] || !numbers["2026-031"] {
+		t.Errorf("expected the floor sequence 2026-030/031, found %v", numbers)
+	}
+}
+
+// TestCLIManualNumberBelowFloorRejected: a manual YYYY-NNN number below
+// numbering.first is rejected; an issued snapshot below the floor stays
+// re-renderable.
+func TestCLIManualNumberBelowFloorRejected(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+	f, err := os.OpenFile(filepath.Join(data, "company.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nnumbering:\n  first:\n    2026: 30\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	definition := func(number string) string {
+		return `
+customer: acme
+invoice:
+  number: ` + number + `
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+`
+	}
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-03-acme.yaml"), []byte(definition("2026-005")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+	_, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code == 0 {
+		t.Fatal("a number below the configured floor must be rejected")
+	}
+	if !strings.Contains(stderr, "below the configured floor") {
+		t.Errorf("the error must name the floor: %s", stderr)
+	}
+
+	// At the floor the generation succeeds.
+	if err := os.WriteFile(filepath.Join(data, "invoices", "2026-03-acme.yaml"), []byte(definition("2026-030")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generation at the floor failed: %s", stderr)
+	}
+
+	// The issued snapshot is exempt: rewrite its number below the floor
+	// and re-render — reproduction must not be blocked by the policy.
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-030.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	b, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := string(b)
+	rewritten := strings.ReplaceAll(old, "number: 2026-030", "number: 2026-005")
+	if rewritten == old {
+		t.Fatalf("snapshot does not carry number: 2026-030:\n%s", old)
+	}
+	if err := os.WriteFile(snaps[0], []byte(rewritten), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", snaps[0]); code != 0 {
+		t.Fatalf("re-rendering an issued snapshot below the floor failed: %s", stderr)
+	}
+}
