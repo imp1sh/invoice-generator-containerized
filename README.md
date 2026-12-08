@@ -584,6 +584,15 @@ carry no number are skipped — a stray file does no harm).
   year's. Within one run, every generated invoice is added to the
   archive before the next one is numbered, so multiple invoices in one
   run get distinct, incrementing numbers (oldest period first).
+- **A definition with a `schedule:` never carries "the" number.** It
+  describes a *series* — one invoice per period — so `run-due` assigns
+  every period its own number from the archive and overwrites whatever
+  `invoice.number` the file contains. A number in a scheduled
+  definition matters only for a manual `generate`: it pins that number
+  to the current period (the snapshot marks the period, so run-due
+  leaves it alone afterwards). For a single invoice whose number you
+  control, use a definition **without** a schedule — manual generation
+  then always produces exactly that number.
 - **Manual `generate` never checks.** The definition carries
   `invoice.number` and nothing verifies it against the archive —
   distinctness on manually generated invoices is your responsibility.
