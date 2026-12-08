@@ -210,6 +210,10 @@ currency: "EUR"
 # a definition opts out with `zugferd: false` (or in with true).
 zugferd: true
 
+# Email every invoice by default; a definition opts out with
+# `mail: false` or adds carbon copies with `mail: {cc: [...]}`.
+mail: true
+
 company:
   name: "My Company GmbH"
   address: "Sample Street 1"
@@ -332,11 +336,16 @@ without a USt-IdNr
 
 ### Email delivery — the invoice is mailed when it is issued
 
-Each invoice definition carries its delivery flag. **The default is
-off**: without a `mail:` key the invoice is not emailed — only the PDF
-and its snapshot are written to the out volume. `mail: true` emails the
-invoice to the customer's address when it is issued — by `generate`, by
-`run-due`, and when a snapshot is re-rendered. Carbon copies to
+Delivery is a layered setting. **The default is off** unless
+`company.yaml` sets one: `mail: true` there emails every invoice, and a
+definition overrides it per invoice — `mail: false` opts out,
+`mail: {cc: [...]}` adds carbon copies on top. With no setting at all
+the invoice is not emailed — only the PDF and its snapshot are written
+to the out volume. Delivery happens when the invoice is issued — by
+`generate`, by `run-due`, and when a snapshot is re-rendered. The
+effective value is recorded in the resolved snapshot (an explicit
+`mail: false` included), so a re-render can never start mailing because
+of a company default added later. Carbon copies to
 further receivers are part of the request:
 
 ```yaml

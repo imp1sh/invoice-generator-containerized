@@ -2120,3 +2120,116 @@ items:
 		t.Fatalf("re-render must stay opted out, sidecars: %v", sidecars)
 	}
 }
+
+// TestCLIMailCompanyDefault: mail in company.yaml emails every invoice
+// by default; a definition opts out with mail: false or adds carbon
+// copies with mail: {cc: [...]}. The snapshot records an opt-out
+// explicitly, so re-rendering it never mails despite the company
+// default.
+func TestCLIMailCompanyDefault(t *testing.T) {
+	requireFonts(t)
+	t.Run("company default mails when the definition says nothing", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+`
+		dir, data, env := mailDataDir(t, relay, definition)
+		appendCompany(t, data, "\nmail: true\n")
+		if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+			t.Fatalf("generate failed: %s", stderr)
+		}
+		if msgs := relay.messages(); len(msgs) != 1 {
+			t.Fatalf("the company default must mail the invoice, relay got %d", len(msgs))
+		}
+	})
+
+	t.Run("definition opt-out suppresses mailing and survives a re-render", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		definition := `
+customer: acme
+invoice:
+  number: 2026-002
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: false
+`
+		dir, data, env := mailDataDir(t, relay, definition)
+		appendCompany(t, data, "\nmail: true\n")
+		if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+			t.Fatalf("generate failed: %s", stderr)
+		}
+		if msgs := relay.messages(); len(msgs) != 0 {
+			t.Fatalf("mail: false must suppress delivery, relay got %d", len(msgs))
+		}
+		snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-002.yaml"))
+		if len(snaps) != 1 {
+			t.Fatalf("snapshot missing: %v", snaps)
+		}
+		b, err := os.ReadFile(snaps[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "mail: false") {
+			t.Errorf("the snapshot must record the opt-out explicitly:\n%s", b)
+		}
+		if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", snaps[0]); code != 0 {
+			t.Fatalf("re-render failed: %s", stderr)
+		}
+		if msgs := relay.messages(); len(msgs) != 0 {
+			t.Fatalf("re-rendering the opted-out snapshot must not mail, relay got %d", len(msgs))
+		}
+	})
+
+	t.Run("definition adds carbon copies to the company default", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		definition := `
+customer: acme
+invoice:
+  number: 2026-003
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail:
+  cc: [billing@client.de]
+`
+		dir, data, env := mailDataDir(t, relay, definition)
+		appendCompany(t, data, "\nmail: true\n")
+		if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+			t.Fatalf("generate failed: %s", stderr)
+		}
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("expected one mail, relay got %d", len(msgs))
+		}
+		if !strings.Contains(msgs[0], "billing@client.de") {
+			t.Errorf("the cc from the definition is missing:\n%.300s", msgs[0])
+		}
+	})
+}
+
+// appendCompany appends keys to the data volume's company.yaml.
+func appendCompany(t *testing.T, dataDir, content string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dataDir, "company.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

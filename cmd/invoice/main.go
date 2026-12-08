@@ -139,8 +139,11 @@ DATA DIRECTORY / REFERENCES
 EMAIL DELIVERY
   An invoice marked for delivery (mail: true, or -mail) is emailed to
   the customer's address when it is issued — including the invoices
-  run-due generates. Without a mail: key the invoice is NOT emailed:
-  only the PDF and its snapshot are written to the out volume.
+  run-due generates. Delivery is layered: company.yaml sets the default
+  (mail: true emails every invoice), a definition overrides it
+  (mail: false opts out, mail: {cc: [...]} adds carbon copies), and
+  -mail forces delivery on. Without any mail setting the invoice is NOT
+  emailed: only the PDF and its snapshot are written to the out volume.
   The SMTP relay is configured once in company.yaml:
 
     smtp:

@@ -64,14 +64,16 @@ type Config struct {
 	LanguageOverrides map[string]LanguageText `yaml:"language_overrides,omitempty" toml:"language_overrides,omitempty"`
 	// Numbering configures the automatic invoice number sequence.
 	Numbering NumberingConfig `yaml:"numbering,omitempty" toml:"numbering,omitempty"`
-	// Mail is the delivery request: mail: true (or mail: {cc: [...]})
-	// emails the invoice to the customer's address when it is issued,
-	// optionally carbon-copying further addresses. It is kept in the
-	// resolved snapshot, so the delivery mode is part of the
-	// reproducible invoice. The relay itself is configured in
+	// Mail is the delivery request, layered like zugferd: company.yaml
+	// sets the default (mail: true emails every invoice), a definition
+	// overrides it (mail: false opts out, mail: {cc: [...]} adds carbon
+	// copies). The resolved snapshot records the effective value
+	// explicitly — including mail: false — so re-rendering an issued
+	// non-emailed invoice can never start mailing because of a company
+	// default configured later. The relay itself is configured in
 	// company.yaml under smtp: — never in the definition, whose files and
 	// snapshots are business data, not credentials.
-	Mail MailRequest `yaml:"mail,omitempty" toml:"mail"`
+	Mail MailRequest `yaml:"mail" toml:"mail"`
 	// Smtp is the outgoing mail relay from company.yaml (host, port,
 	// credentials). Never written to a resolved snapshot: it carries the
 	// password.
