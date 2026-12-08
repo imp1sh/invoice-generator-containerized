@@ -117,7 +117,7 @@ table below is the single source of truth; it applies to
 
 | Mount | Content | Written by | Environment variable |
 |---|---|---|---|
-| `/data/company` | your sender config: `company.yaml` plus its assets (logo, `paperless.yaml`, `company.local.yaml`) | you, once (never by the generator) | `INVOICE_COMPANY` |
+| `/data/company` | your sender config: `company.yaml` plus its assets (logo, `paperless.yaml`, `company.local.yaml`, `mail/<language>.tmpl`) | you, once (never by the generator) | `INVOICE_COMPANY` |
 | `/data/customers` | one customer YAML per file | you | `INVOICE_CUSTOMERS_DIR` |
 | `/data/products` | one product YAML per file | you | `INVOICE_PRODUCTS_DIR` |
 | `/data/invoices` | invoice definitions, incl. recurring schedules | you | `INVOICE_INVOICES_DIR` |
@@ -389,13 +389,14 @@ smtp:
   password: "app-password"
 ```
 
-The message is assembled from the invoice's own language (subject
-"Invoice 2026-001" / "Rechnung 2026-001", body with number, date, due
-date, total and payment terms) and carries the invoice PDF as the
-attachment, named after the localized title and number. The delivery
-request travels in the resolved snapshot — `mail: true` — so re-rendering
-and resending an invoice keep its delivery mode; the snapshot never
-carries the relay or its password.
+The message follows the invoice's own language — subject and
+attachment name are the localized document title plus the number
+("Rechnung 2026-001"), and the body comes from the per-language
+template (see below) or the built-in localized body with number, date,
+due date, total and payment terms. The delivery request travels in the
+resolved snapshot — `mail: true` — so re-rendering and resending an
+invoice keep its delivery mode; the snapshot never carries the relay or
+its password.
 
 Delivery semantics:
 
@@ -418,6 +419,63 @@ Delivery semantics:
   `invoice send` takes the snapshot (or the PDF — the matching pair is
   found automatically), reuses the exact PDF from the out volume and
   delivers it with the recipients from the snapshot.
+
+#### Per-language mail templates
+
+The company config's `language:` is the default for every invoice; a
+definition switches a single invoice — and with it the PDF *and* the
+mail — with one key:
+
+```yaml
+# company.yaml
+language: "de"
+
+# invoices/acme-2026-03.yaml
+language: "en"     # this invoice (and its mail) in English
+```
+
+Put one template per language on the company volume:
+
+```
+/data/company/mail/de.tmpl
+/data/company/mail/en.tmpl
+/data/company/mail/fr.tmpl   # de, en, fr, es, it, nl, pt
+```
+
+The template matching the invoice's effective language is used; without
+a matching file the built-in localized body is the fallback, so adding
+templates is incremental. A template that exists but cannot be parsed
+or executed fails the delivery (the invoice is kept).
+
+Templates use Go's text/template syntax — placeholders and, at most, a
+condition. All values are pre-formatted in the invoice language:
+
+| Field | Content |
+|---|---|
+| `.Language` | effective language (`de`, `en`, …) |
+| `.Title` | localized document title ("Rechnung", "Invoice", …) |
+| `.InvoiceNumber` | the invoice number |
+| `.InvoiceDate` | formatted date |
+| `.DueDate` | formatted due/valid-until date; empty when the document has none |
+| `.Total` | formatted gross total |
+| `.PaymentTerms` | from the company config |
+| `.Notes` | from the definition |
+| `.CompanyName`, `.CompanyAddress`, `.CompanyEmail`, `.CompanyPhone`, `.CompanyWebsite` | sender |
+| `.CustomerName`, `.CustomerContact`, `.CustomerEmail` | recipient |
+
+Example `mail/de.tmpl`:
+
+```
+Hallo{{ with .CustomerContact }} {{ . }}{{ end }},
+
+anbei die Rechnung {{ .InvoiceNumber }} über {{ .Total }}.
+{{ if .DueDate }}Fällig am {{ .DueDate }}.{{ end }}
+
+{{ .PaymentTerms }}
+
+Mit freundlichen Grüßen
+{{ .CompanyName }}
+```
 
 ### Resolved snapshots — reproducibility
 

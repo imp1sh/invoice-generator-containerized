@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"text/template"
 	"time"
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
@@ -152,6 +154,9 @@ EMAIL DELIVERY
 
   The mail: request is part of the invoice and its snapshot — a quote
   snapshot re-rendered with "invoice quote" is mailed as a quote again.
+  The subject and attachment follow the invoice language; the body comes
+  from mail/<language>.tmpl on the company volume (Go text/template,
+  see the README), falling back to the built-in localized body.
   A failed delivery keeps the generated invoice and fails the run;
   redeliver it with:
 
@@ -588,7 +593,7 @@ func handleGenerate(docType config.DocType, args []string) {
 	// Email the freshly issued invoice to the customer (mail: true in
 	// the definition, or forced via -mail).
 	if cfg.Mail.Enabled || *fl.mail {
-		if err := mailInvoice(cfg, docType, loc, outPath); err != nil {
+		if err := mailInvoice(cfg, docType, loc, outPath, companyDirOrConfigDir(companyLoaded, configPath)); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: the invoice was generated but not delivered: %v\n", err)
 			fmt.Fprintf(os.Stderr, "Deliver it manually: invoice send %s\n", snapshotPathFor(outPath))
 			os.Exit(1)
@@ -636,7 +641,72 @@ func validateMailDelivery(cfg *config.Config) error {
 // subject and body follow the invoice's language; the message carries
 // the invoice PDF as its attachment and the carbon copies from the
 // definition (mail: {cc: [...]}) and company.yaml (smtp: bcc:).
-func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale, pdfPath string) error {
+// mailTemplateData is the data context of the per-language mail body
+// templates (mail/<language>.tmpl on the company volume). All values
+// are pre-formatted in the invoice's language, so a template needs no
+// formatting logic of its own.
+type mailTemplateData struct {
+	Language        string // effective invoice language (de, en, …)
+	Title           string // localized document title ("Rechnung", "Invoice", …)
+	InvoiceNumber   string
+	InvoiceDate     string // formatted
+	DueDate         string // formatted; "" when the document has none
+	Total           string // formatted gross total
+	PaymentTerms    string
+	Notes           string
+	CompanyName     string
+	CompanyAddress  string // single line: "Street, ZIP City, Country"
+	CompanyEmail    string
+	CompanyPhone    string
+	CompanyWebsite  string
+	CustomerName    string
+	CustomerContact string
+	CustomerEmail   string
+}
+
+// mailLanguage normalizes the invoice language exactly like the locale
+// resolution does: an unset language means German, the tool's default.
+func mailLanguage(language string) string {
+	if language == "" {
+		return "de"
+	}
+	return language
+}
+
+// mailBodyTemplate renders mail/<language>.tmpl from the company
+// volume. It returns "" when the file does not exist — the caller then
+// falls back to the built-in localized body. A template that exists but
+// cannot be parsed or executed fails the delivery: a broken template
+// must never silently send a half-filled mail.
+func mailBodyTemplate(companyDir, language string, data mailTemplateData) (string, error) {
+	if companyDir == "" {
+		return "", nil
+	}
+	path := filepath.Join(companyDir, "mail", language+".tmpl")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the mail template %s: %w", path, err)
+	}
+	tmpl, err := template.New(path).Parse(string(b))
+	if err != nil {
+		return "", fmt.Errorf("parsing the mail template %s: %w", path, err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, data); err != nil {
+		return "", fmt.Errorf("executing the mail template %s: %w", path, err)
+	}
+	return buf.String(), nil
+}
+
+// mailInvoice sends the generated invoice PDF to the customer. The body
+// comes from the per-language template mail/<language>.tmpl on the
+// company volume when present, otherwise from the built-in localized
+// body. The subject and the attachment name follow the invoice's
+// language (the localized document title plus the number).
+func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale, pdfPath, companyDir string) error {
 	pdf, err := os.ReadFile(pdfPath)
 	if err != nil {
 		return fmt.Errorf("could not read the generated PDF for delivery: %w", err)
@@ -658,23 +728,53 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 	tax := config.CalcTax(net, cfg.VAT)
 	gross := config.RoundCents(net + tax)
 
-	var body strings.Builder
-	fmt.Fprintf(&body, "%s: %s\n", lb.InvoiceNr, cfg.Invoice.Number)
-	fmt.Fprintf(&body, "%s: %s\n", dateLabel, loc.FormatDate(dateValue))
+	// The per-language template on the company volume wins; the built-in
+	// localized body is the fallback. The template can only change the
+	// words — the invoice data it interpolates is the same.
+	data := mailTemplateData{
+		Language:        mailLanguage(cfg.Language),
+		Title:           title,
+		InvoiceNumber:   string(cfg.Invoice.Number),
+		InvoiceDate:     loc.FormatDate(dateValue),
+		Total:           loc.FormatCurrency(gross, curr),
+		PaymentTerms:    cfg.PayTerms,
+		Notes:           cfg.Notes,
+		CompanyName:     cfg.Company.Name,
+		CompanyAddress:  strings.Join(config.AddressLines(cfg.Company.Address, cfg.Company.ZIP, cfg.Company.City, cfg.Company.Country, "", cfg.Language), ", "),
+		CompanyEmail:    cfg.Company.Email,
+		CompanyPhone:    cfg.Company.Phone,
+		CompanyWebsite:  cfg.Company.Website,
+		CustomerName:    cfg.Customer.Name,
+		CustomerContact: cfg.Customer.Contact,
+		CustomerEmail:   cfg.Customer.Email,
+	}
 	if dueValue != "" {
-		fmt.Fprintf(&body, "%s: %s\n", dueLabel, loc.FormatDate(dueValue))
+		data.DueDate = loc.FormatDate(dueValue)
 	}
-	fmt.Fprintf(&body, "%s: %s\n", lb.Total, loc.FormatCurrency(gross, curr))
-	if cfg.PayTerms != "" {
-		fmt.Fprintf(&body, "\n%s\n", cfg.PayTerms)
+	body, err := mailBodyTemplate(companyDir, data.Language, data)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(&body, "\n%s\n", cfg.Company.Name)
+	if body == "" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s: %s\n", lb.InvoiceNr, cfg.Invoice.Number)
+		fmt.Fprintf(&b, "%s: %s\n", dateLabel, loc.FormatDate(dateValue))
+		if dueValue != "" {
+			fmt.Fprintf(&b, "%s: %s\n", dueLabel, loc.FormatDate(dueValue))
+		}
+		fmt.Fprintf(&b, "%s: %s\n", lb.Total, loc.FormatCurrency(gross, curr))
+		if cfg.PayTerms != "" {
+			fmt.Fprintf(&b, "\n%s\n", cfg.PayTerms)
+		}
+		fmt.Fprintf(&b, "\n%s\n", cfg.Company.Name)
+		body = b.String()
+	}
 
 	subject := fmt.Sprintf("%s %s", title, cfg.Invoice.Number)
 	attachment := fmt.Sprintf("%s %s.pdf", title, cfg.Invoice.Number)
 
 	recipients := []string{cfg.Customer.Email}
-	return mail.Send(cfg.Smtp, cfg.Company.Email, subject, body.String(), attachment, pdf, recipients, cfg.Mail.CC, cfg.Smtp.BCC)
+	return mail.Send(cfg.Smtp, cfg.Company.Email, subject, body, attachment, pdf, recipients, cfg.Mail.CC, cfg.Smtp.BCC)
 }
 
 // prepareDefinition validates the schedule of a loaded definition
@@ -1022,7 +1122,7 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 		// delivery fails the run (the CronJob reports it) but keeps the
 		// generated invoice: deliver it manually with invoice send.
 		if deliver {
-			if err := mailInvoice(&one, config.DocInvoice, loc, outPath); err != nil {
+			if err := mailInvoice(&one, config.DocInvoice, loc, outPath, companyDirOrConfigDir(companyLoaded, path)); err != nil {
 				return fmt.Errorf("%s: the invoice was generated but not delivered: %w (deliver manually: invoice send %s)", path, err, snapshotPathFor(outPath))
 			}
 			fmt.Println(mailDeliveredLine(&one))
@@ -1117,7 +1217,11 @@ func handleSend(args []string) {
 		CurrencyBefore: cfg.Formatting.CurrencyBefore,
 		CurrencySpace:  cfg.Formatting.CurrencySpace,
 	})
-	if err := mailInvoice(cfg, cfg.Document, loc, pdfPath); err != nil {
+	companyDir := ""
+	if dirs.Company != "" {
+		companyDir = filepath.Dir(dirs.Company)
+	}
+	if err := mailInvoice(cfg, cfg.Document, loc, pdfPath, companyDir); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: delivery failed: %v\n", err)
 		os.Exit(1)
 	}

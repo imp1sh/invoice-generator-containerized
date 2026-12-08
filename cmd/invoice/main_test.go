@@ -10,9 +10,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1677,5 +1681,157 @@ vat:
 	}
 	if strings.Contains(auths[0], base64.StdEncoding.EncodeToString([]byte("decoy-from-file"))) {
 		t.Error("the decoy password from company.yaml must not be sent")
+	}
+}
+
+// writeMailTemplate writes a per-language mail body template into the
+// company volume's mail/ directory.
+func writeMailTemplate(t *testing.T, companyVolume, language, content string) {
+	t.Helper()
+	dir := filepath.Join(companyVolume, "mail")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, language+".tmpl"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mailTextBody decodes the base64 text/plain part of a recorded message.
+func mailTextBody(t *testing.T, msg string) string {
+	t.Helper()
+	m, err := mail.ReadMessage(strings.NewReader(msg))
+	if err != nil {
+		t.Fatalf("parsing the recorded message: %v", err)
+	}
+	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatalf("parsing the message content type: %v", err)
+	}
+	mr := multipart.NewReader(m.Body, params["boundary"])
+	part, err := mr.NextPart()
+	if err != nil {
+		t.Fatalf("reading the text part: %v", err)
+	}
+	decoded, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, part))
+	if err != nil {
+		t.Fatalf("decoding the text body: %v", err)
+	}
+	return string(decoded)
+}
+
+// TestCLIMailTemplatesPerLanguage: the mail body follows the invoice
+// language — mail/<language>.tmpl on the company volume, selected by
+// the effective language (the company default or a definition
+// override). A language without a template falls back to the built-in
+// localized body.
+func TestCLIMailTemplatesPerLanguage(t *testing.T) {
+	requireFonts(t)
+	definition := func(languageLine string) string {
+		return languageLine + `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	}
+	generate := func(t *testing.T, dir string, env []string) {
+		t.Helper()
+		if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+			t.Fatalf("generate failed: %s", stderr)
+		}
+	}
+
+	t.Run("definition override selects the language", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay, definition("language: de"))
+		writeMailTemplate(t, data, "de", "DE-TEMPLATE {{ .InvoiceNumber }} {{ .CustomerName }} {{ .Total }}\n")
+		writeMailTemplate(t, data, "en", "EN-TEMPLATE {{ .InvoiceNumber }}\n")
+		generate(t, dir, env)
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("the relay received %d messages, want 1", len(msgs))
+		}
+		body := mailTextBody(t, msgs[0])
+		if !strings.Contains(body, "DE-TEMPLATE 2026-001 Acme Corp") {
+			t.Errorf("the German template must be used, body: %q", body)
+		}
+		if !strings.Contains(body, "89") {
+			t.Errorf("the .Total placeholder must be interpolated, body: %q", body)
+		}
+	})
+
+	t.Run("company default applies without an override", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		// mailDataDir's company.yaml sets language: en.
+		dir, data, env := mailDataDir(t, relay, definition(""))
+		writeMailTemplate(t, data, "de", "DE-TEMPLATE\n")
+		writeMailTemplate(t, data, "en", "EN-TEMPLATE {{ .InvoiceNumber }}\n")
+		generate(t, dir, env)
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("the relay received %d messages, want 1", len(msgs))
+		}
+		if body := mailTextBody(t, msgs[0]); !strings.Contains(body, "EN-TEMPLATE 2026-001") {
+			t.Errorf("the English template must be used, body: %q", body)
+		}
+	})
+
+	t.Run("missing template falls back to the built-in body", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay, definition("language: fr"))
+		writeMailTemplate(t, data, "de", "DE-TEMPLATE\n")
+		writeMailTemplate(t, data, "en", "EN-TEMPLATE\n")
+		generate(t, dir, env)
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("the relay received %d messages, want 1", len(msgs))
+		}
+		body := mailTextBody(t, msgs[0])
+		if strings.Contains(body, "TEMPLATE") {
+			t.Errorf("no template exists for French, the built-in body must be used, body: %q", body)
+		}
+		if !strings.Contains(body, "2026-001") {
+			t.Errorf("the built-in body must name the invoice, body: %q", body)
+		}
+	})
+}
+
+// A template that exists but cannot be parsed fails the delivery — the
+// invoice is generated and kept, nothing is sent.
+func TestCLIMailTemplateErrorsFailDelivery(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+language: fr
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+	writeMailTemplate(t, data, "fr", "{{ .InvoiceNumber ")
+	_, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code == 0 {
+		t.Fatal("a broken mail template must fail the delivery")
+	}
+	if !strings.Contains(stderr, "parsing the mail template") {
+		t.Errorf("the error must name the template problem: %s", stderr)
+	}
+	if msgs := relay.messages(); len(msgs) != 0 {
+		t.Errorf("no mail must be sent with a broken template, got %d", len(msgs))
+	}
+	if pdfs, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.pdf")); len(pdfs) != 1 {
+		t.Fatalf("the generated invoice must be kept, found %v", pdfs)
 	}
 }
