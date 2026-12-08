@@ -230,6 +230,16 @@ vat:
 payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
 
+# Per-language variants of the free-text sender fields above (and the
+# §19 notice): an invoice in that language carries these texts — on the
+# PDF, in the mail body and in the e-invoice — without repeating them in
+# every definition. Empty fields keep the default above.
+language_overrides:
+  en:
+    payment_terms: "Payable within 14 days of the invoice date."
+    payment_method: "Bank transfer"
+    notice: "According to § 19 UStG, no VAT is charged."
+
 format:                       # optional overrides of the language defaults
   decimal_separator: ","
   thousand_separator: "."
@@ -458,7 +468,8 @@ condition. All values are pre-formatted in the invoice language:
 | `.InvoiceDate` | formatted date |
 | `.DueDate` | formatted due/valid-until date; empty when the document has none |
 | `.Total` | formatted gross total |
-| `.PaymentTerms` | from the company config |
+| `.PaymentTerms` | from the company config (or the language override) |
+| `.PaymentMethod` | from the company config (or the language override) |
 | `.Notes` | from the definition |
 | `.CompanyName`, `.CompanyAddress`, `.CompanyEmail`, `.CompanyPhone`, `.CompanyWebsite` | sender |
 | `.CustomerName`, `.CustomerContact`, `.CustomerEmail` | recipient |
@@ -493,10 +504,11 @@ Kind regards
 
 Both examples branch on `.CustomerContact`: without a contact person the
 greeting falls back to a general salutation instead of rendering a
-bare "Dear,". And note that `payment_terms` is a single company-config
-value — for an English invoice, override it in the definition
-(`payment_terms: "Payable within 14 days ..."`), otherwise the German
-terms appear on the English PDF and mail.
+bare "Dear,". The payment texts follow the invoice language through the
+`language_overrides` block in company.yaml (see the company.yaml
+schema): the German defaults stay on top, the English texts live under
+`language_overrides.en`, and an `language: en` definition carries them
+on the PDF, in the mail and in the e-invoice.
 
 ### Resolved snapshots — reproducibility
 

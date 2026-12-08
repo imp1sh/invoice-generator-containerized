@@ -1835,3 +1835,81 @@ mail: true
 		t.Fatalf("the generated invoice must be kept, found %v", pdfs)
 	}
 }
+
+// TestCLILanguageOverrides: language_overrides in the company config
+// supplies the payment terms/method and tax notice for a language, so
+// an English invoice carries English texts without repeating them in
+// every definition — in the snapshot and in the mail body.
+func TestCLILanguageOverrides(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+language: en
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+	overrides := `
+language_overrides:
+  en:
+    payment_terms: "Payable within 14 days of the invoice date."
+    payment_method: "Bank transfer"
+    notice: "According to § 19 UStG, no VAT is charged."
+`
+	f, err := os.OpenFile(filepath.Join(data, "company.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(overrides); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+
+	// The resolved snapshot pins the overridden texts.
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	snapshot, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Payable within 14 days of the invoice date.",
+		"Bank transfer",
+		"According to § 19 UStG, no VAT is charged.",
+	} {
+		if !strings.Contains(string(snapshot), want) {
+			t.Errorf("snapshot lacks the language override %q", want)
+		}
+	}
+	if strings.Contains(string(snapshot), "Zahlbar") {
+		t.Error("snapshot contains the German default text")
+	}
+
+	// The built-in mail body carries the overridden payment terms.
+	msgs := relay.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("the relay received %d messages, want 1", len(msgs))
+	}
+	body := mailTextBody(t, msgs[0])
+	if !strings.Contains(body, "Payable within 14 days of the invoice date.") {
+		t.Errorf("the mail body must carry the overridden payment terms, body: %q", body)
+	}
+	if strings.Contains(body, "Zahlbar") {
+		t.Errorf("the mail body contains the German default text, body: %q", body)
+	}
+}

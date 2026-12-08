@@ -433,3 +433,54 @@ func TestRelativeFontPathsResolveAgainstConfigDir(t *testing.T) {
 		t.Errorf("fonts = %q, %q", cfg.Font.Regular, cfg.Font.Bold)
 	}
 }
+
+func TestApplyLanguageOverrides(t *testing.T) {
+	cfg := &Config{
+		Language:  "en",
+		PayTerms:  "Zahlbar innerhalb von 14 Tagen.",
+		PayMethod: "Überweisung",
+		Notice:    "Gemäß § 19 UStG enthält die Rechnung keine Umsatzsteuer.",
+		LanguageOverrides: map[string]LanguageText{
+			"en": {
+				PaymentTerms:  "Payable within 14 days of the invoice date.",
+				PaymentMethod: "Bank transfer",
+				Notice:        "According to § 19 UStG, no VAT is charged.",
+			},
+		},
+	}
+	ApplyLanguageOverrides(cfg)
+	if cfg.PayTerms != "Payable within 14 days of the invoice date." {
+		t.Errorf("payment terms = %q, want the English variant", cfg.PayTerms)
+	}
+	if cfg.PayMethod != "Bank transfer" {
+		t.Errorf("payment method = %q, want the English variant", cfg.PayMethod)
+	}
+	if cfg.Notice != "According to § 19 UStG, no VAT is charged." {
+		t.Errorf("notice = %q, want the English variant", cfg.Notice)
+	}
+}
+
+func TestApplyLanguageOverridesDefaults(t *testing.T) {
+	// An empty language means German; empty fields keep the defaults;
+	// a language without an entry leaves everything untouched.
+	cfg := &Config{
+		PayTerms:  "base terms",
+		PayMethod: "base method",
+		LanguageOverrides: map[string]LanguageText{
+			"de": {PaymentMethod: "Überweisung"},
+		},
+	}
+	ApplyLanguageOverrides(cfg)
+	if cfg.PayTerms != "base terms" {
+		t.Errorf("payment terms = %q, empty override fields must keep the default", cfg.PayTerms)
+	}
+	if cfg.PayMethod != "Überweisung" {
+		t.Errorf("payment method = %q, the German default must apply", cfg.PayMethod)
+	}
+
+	cfg = &Config{Language: "fr", PayTerms: "base terms", LanguageOverrides: map[string]LanguageText{"de": {PaymentTerms: "deutsch"}}}
+	ApplyLanguageOverrides(cfg)
+	if cfg.PayTerms != "base terms" {
+		t.Errorf("payment terms = %q, a missing language entry must leave the config untouched", cfg.PayTerms)
+	}
+}

@@ -504,6 +504,13 @@ func handleGenerate(docType config.DocType, args []string) {
 		fmt.Printf("Using local override:  %s\n", overridePath)
 	}
 
+	// The per-language sender texts apply to definitions, not to
+	// resolved snapshots: a snapshot already carries the final texts,
+	// and re-rendering it must reproduce the invoice exactly.
+	if cfg.Document == "" {
+		config.ApplyLanguageOverrides(cfg)
+	}
+
 	// A resolved snapshot records whether it is an invoice or a quote:
 	// re-rendering and resending use the right labels. Re-check the
 	// quote/zugferd combination against the effective type.
@@ -653,6 +660,7 @@ type mailTemplateData struct {
 	DueDate         string // formatted; "" when the document has none
 	Total           string // formatted gross total
 	PaymentTerms    string
+	PaymentMethod   string
 	Notes           string
 	CompanyName     string
 	CompanyAddress  string // single line: "Street, ZIP City, Country"
@@ -738,6 +746,7 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 		InvoiceDate:     loc.FormatDate(dateValue),
 		Total:           loc.FormatCurrency(gross, curr),
 		PaymentTerms:    cfg.PayTerms,
+		PaymentMethod:   cfg.PayMethod,
 		Notes:           cfg.Notes,
 		CompanyName:     cfg.Company.Name,
 		CompanyAddress:  strings.Join(config.AddressLines(cfg.Company.Address, cfg.Company.ZIP, cfg.Company.City, cfg.Company.Country, "", cfg.Language), ", "),
@@ -1017,6 +1026,7 @@ func runDueDefinition(path string, dirs DataDirs, now time.Time, archive *[]conf
 	if overridePath != "" {
 		fmt.Printf("Using local override:  %s\n", overridePath)
 	}
+	config.ApplyLanguageOverrides(cfg)
 	if cfg.Schedule == nil {
 		return nil // not recurring — run-due only handles scheduled definitions
 	}

@@ -52,6 +52,13 @@ type Config struct {
 	// definition (and the resolved snapshot) makes an invoice reproducible
 	// including its e-invoice.
 	Zugferd bool `yaml:"zugferd,omitempty" toml:"zugferd"`
+	// LanguageOverrides holds per-language variants of the free-text
+	// sender fields (payment_terms, payment_method, notice). They are
+	// applied after the company/definition layering, so the sender's
+	// canonical text for the invoice's language wins — a German default
+	// with an English invoice then carries English payment terms and an
+	// English tax notice instead of the German ones.
+	LanguageOverrides map[string]LanguageText `yaml:"language_overrides,omitempty" toml:"language_overrides,omitempty"`
 	// Mail is the delivery request: mail: true (or mail: {cc: [...]})
 	// emails the invoice to the customer's address when it is issued,
 	// optionally carbon-copying further addresses. It is kept in the
@@ -68,6 +75,44 @@ type Config struct {
 	// resolved snapshots so re-rendering and resending use the right
 	// labels; empty on definitions (they default to invoices).
 	Document DocType `yaml:"document,omitempty" toml:"document"`
+}
+
+// LanguageText is one language's variant of the free-text sender fields
+// that appear on invoices, mail bodies and in the e-invoice. Empty
+// fields leave the company.yaml default in place.
+type LanguageText struct {
+	PaymentTerms  string `yaml:"payment_terms,omitempty" toml:"payment_terms"`
+	PaymentMethod string `yaml:"payment_method,omitempty" toml:"payment_method"`
+	Notice        string `yaml:"notice,omitempty" toml:"notice"`
+}
+
+// ApplyLanguageOverrides layers the language_overrides entry for the
+// invoice's effective language over the resolved config: the sender
+// maintains one canonical text per language instead of repeating it in
+// every definition. Call it after the company and definition layering,
+// before validation and rendering — the language block is therefore
+// authoritative for these three fields in that language.
+func ApplyLanguageOverrides(cfg *Config) {
+	if len(cfg.LanguageOverrides) == 0 {
+		return
+	}
+	code := cfg.Language
+	if code == "" {
+		code = "de"
+	}
+	lt, ok := cfg.LanguageOverrides[code]
+	if !ok {
+		return
+	}
+	if lt.PaymentTerms != "" {
+		cfg.PayTerms = lt.PaymentTerms
+	}
+	if lt.PaymentMethod != "" {
+		cfg.PayMethod = lt.PaymentMethod
+	}
+	if lt.Notice != "" {
+		cfg.Notice = lt.Notice
+	}
 }
 
 // SMTPConfig is the outgoing mail relay in company.yaml: where and how
