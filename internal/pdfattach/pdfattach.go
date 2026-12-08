@@ -282,7 +282,7 @@ func xmlEsc(s string) string {
 // names the PDF/A flavour (part 3, conformance B) and the Factur-X
 // profile, the sRGB output intent anchors the colours.
 func addPDFAIdentity(pdfCtx *model.Context, title, profile, filename string) error {
-	metaSD, err := pdfCtx.XRefTable.NewStreamDictForBuf(xmpPacket(title, profile, filename))
+	metaSD, err := pdfCtx.NewStreamDictForBuf(xmpPacket(title, profile, filename))
 	if err != nil {
 		return fmt.Errorf("could not create the XMP stream: %w", err)
 	}
@@ -296,7 +296,7 @@ func addPDFAIdentity(pdfCtx *model.Context, title, profile, filename string) err
 		return fmt.Errorf("could not register the XMP stream: %w", err)
 	}
 
-	iccSD, err := pdfCtx.XRefTable.NewStreamDictForBuf(srgbICC)
+	iccSD, err := pdfCtx.NewStreamDictForBuf(srgbICC)
 	if err != nil {
 		return fmt.Errorf("could not create the ICC profile stream: %w", err)
 	}

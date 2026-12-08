@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-pdf/fpdf"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/filter"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
@@ -118,7 +119,7 @@ func TestEmbedFacturXPreservesPDFAndAddsNamedAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := metaSD.Decode(); err != nil {
+	if err := metaSD.DecodeWithLimit(filter.DefaultMaxDecodeBytes); err != nil {
 		t.Fatal(err)
 	}
 	xmp := string(metaSD.Content)
