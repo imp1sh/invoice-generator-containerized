@@ -341,12 +341,13 @@ Delivery is a layered setting. **The default is off** unless
 definition overrides it per invoice — `mail: false` opts out,
 `mail: {cc: [...]}` adds carbon copies on top. With no setting at all
 the invoice is not emailed — only the PDF and its snapshot are written
-to the out volume. Delivery happens when the invoice is issued — by
-`generate`, by `run-due`, and when a snapshot is re-rendered. The
-effective value is recorded in the resolved snapshot (an explicit
-`mail: false` included), so a re-render can never start mailing because
-of a company default added later. Carbon copies to
-further receivers are part of the request:
+to the out volume. Delivery happens when the invoice is **issued** — by
+`generate` and by `run-due`. **Re-rendering a snapshot never delivers**
+(it is reproduction, not issuance); redelivery is the explicit
+`invoice send` verb. The effective value is recorded in the resolved
+snapshot (an explicit `mail: false` included), so the record shows how
+each invoice was issued. Carbon copies to further receivers are part of
+the request:
 
 ```yaml
 customer: acme
@@ -427,10 +428,11 @@ The message follows the invoice's own language — subject and
 attachment name are the localized document title plus the number
 ("Rechnung 2026-001"), and the body comes from the per-language
 template (see below) or the built-in localized body with number, date,
-due date, total and payment terms. The delivery request travels in the
-resolved snapshot — `mail: true` — so re-rendering and resending an
-invoice keep its delivery mode; the snapshot never carries the relay or
-its password.
+due date, total and payment terms. The delivery mode travels in the
+resolved snapshot (`mail: true`/`false`), so the record shows how each
+invoice was issued — the snapshot never carries the relay or its
+password. Delivery itself is issuance-only: re-rendering a snapshot
+never sends; use `invoice send` to redeliver an issued invoice.
 
 Delivery semantics:
 

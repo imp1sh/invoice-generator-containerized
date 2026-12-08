@@ -2233,3 +2233,55 @@ func appendCompany(t *testing.T, dataDir, content string) {
 		t.Fatal(err)
 	}
 }
+
+// TestCLIReRenderNeverDelivers: re-rendering a snapshot is reproduction,
+// not issuance — it never sends mail, even when the snapshot requests
+// delivery, and -mail is rejected with a pointer to invoice send.
+func TestCLIReRenderNeverDelivers(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	definition := `
+customer: acme
+invoice:
+  number: 2026-001
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+mail: true
+`
+	dir, data, env := mailDataDir(t, relay, definition)
+	stdout, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "2026-03-acme.yaml"))
+	if code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if msgs := relay.messages(); len(msgs) != 1 {
+		t.Fatalf("issuing the invoice must deliver it, relay got %d", len(msgs))
+	}
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+
+	// The re-render never delivers, and says so.
+	stdout, stderr, code = runEnv(t, dir, env, "generate", "-fpdf", snaps[0])
+	if code != 0 {
+		t.Fatalf("re-render failed: %s", stderr)
+	}
+	if msgs := relay.messages(); len(msgs) != 1 {
+		t.Fatalf("re-rendering must not deliver, relay got %d", len(msgs))
+	}
+	if !strings.Contains(stdout, "Re-rendered without delivery") {
+		t.Errorf("the re-render must state that it did not deliver: %s", stdout)
+	}
+
+	// -mail cannot force delivery on a snapshot re-render.
+	_, stderr, code = runEnv(t, dir, env, "generate", "-fpdf", "-mail", snaps[0])
+	if code == 0 {
+		t.Fatal("-mail on a snapshot re-render must be rejected")
+	}
+	if !strings.Contains(stderr, "invoice send") {
+		t.Errorf("the rejection must point at invoice send: %s", stderr)
+	}
+}

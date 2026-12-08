@@ -155,8 +155,9 @@ EMAIL DELIVERY
       from: "My Company GmbH <rechnung@mycompany.de>"  # default: company.email
       bcc: [archive@mycompany.de]  # optional audit copy
 
-  The mail: request is part of the invoice and its snapshot — a quote
-  snapshot re-rendered with "invoice quote" is mailed as a quote again.
+  The mail: request is part of the invoice and its snapshot.
+  Re-rendering a snapshot never delivers — reproduction is not
+  issuance; resend an issued invoice explicitly with "invoice send".
   The subject and attachment follow the invoice language; the body comes
   from mail/<language>.tmpl on the company volume (Go text/template,
   see the README), falling back to the built-in localized body.
@@ -514,6 +515,12 @@ func handleGenerate(docType config.DocType, args []string) {
 		config.ApplyLanguageOverrides(cfg)
 	}
 
+	// Reproduction vs issuance: a resolved snapshot (cfg.Document is set)
+	// re-renders an issued invoice and never delivers — delivery is the
+	// explicit `invoice send` verb. Captured before cfg.Document is
+	// overwritten below.
+	fromSnapshot := cfg.Document != ""
+
 	// A resolved snapshot records whether it is an invoice or a quote:
 	// re-rendering and resending use the right labels. Re-check the
 	// quote/zugferd combination against the effective type.
@@ -565,9 +572,20 @@ func handleGenerate(docType config.DocType, args []string) {
 
 	// Delivery by email is part of issuance: everything needed must be
 	// in place before the invoice is generated — a marked invoice must
-	// never silently go undelivered.
+	// never silently go undelivered. Re-rendering a snapshot is
+	// reproduction, not issuance: it never delivers, and -mail is
+	// rejected — the explicit `invoice send` verb is the only way to
+	// deliver an issued invoice again.
 	applySMTPEnv(cfg)
-	if cfg.Mail.Enabled || *fl.mail {
+	if fromSnapshot {
+		if *fl.mail {
+			fmt.Fprintln(os.Stderr, "Error: -mail is not valid when re-rendering a snapshot — re-rendering never delivers; use `invoice send <snapshot>` to resend")
+			os.Exit(1)
+		}
+		if cfg.Mail.Enabled {
+			fmt.Println("Re-rendered without delivery — use `invoice send` to resend")
+		}
+	} else if cfg.Mail.Enabled || *fl.mail {
 		if err := validateMailDelivery(cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
@@ -601,8 +619,9 @@ func handleGenerate(docType config.DocType, args []string) {
 	}
 
 	// Email the freshly issued invoice to the customer (mail: true in
-	// the definition, or forced via -mail).
-	if cfg.Mail.Enabled || *fl.mail {
+	// the definition or via the company default, or forced with -mail).
+	// A snapshot re-render never reaches this block.
+	if !fromSnapshot && (cfg.Mail.Enabled || *fl.mail) {
 		if err := mailInvoice(cfg, docType, loc, outPath, companyDirOrConfigDir(companyLoaded, configPath)); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: the invoice was generated but not delivered: %v\n", err)
 			fmt.Fprintf(os.Stderr, "Deliver it manually: invoice send %s\n", snapshotPathFor(outPath))
