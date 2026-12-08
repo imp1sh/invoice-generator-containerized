@@ -478,6 +478,38 @@ latter, the date comes from `start`). Do not rename a recurring
 definition without setting a stable `id:` — the file name is the
 default identity, and a changed identity re-invoices every past period.
 
+## Invoice numbers
+
+Numbers follow `YYYY-NNN` — one sequence per calendar year. The only
+ledger is the `out` volume: every generation writes a resolved snapshot
+YAML next to its PDF, and the archive scan reads every `*.yaml`/`*.yml`
+there to extract the invoice numbers (files that are not valid YAML or
+carry no number are skipped — a stray file does no harm).
+
+- **Who assigns numbers.** `run-due` assigns automatically: the next
+  number is the highest `NNN` of the invoice period's year in the
+  archive plus one — a fresh year starts at `001`, and a back-filled
+  period numbers itself in *its* year's sequence, not the current
+  year's. Within one run, every generated invoice is added to the
+  archive before the next one is numbered, so multiple invoices in one
+  run get distinct, incrementing numbers (oldest period first).
+- **Manual `generate` never checks.** The definition carries
+  `invoice.number` and nothing verifies it against the archive —
+  distinctness on manually generated invoices is your responsibility.
+  Numbers in a different format are ignored for auto-numbering but
+  stay in the archive for provenance.
+- **Influencing the sequence.** The next number is derived from the
+  archive at generation time, so every manual generation influences it:
+  generating `2026-010` makes the next automatic number `2026-011` (a
+  way to reserve numbers). Deleting the highest snapshot frees its
+  number for reuse; gaps in between stay gaps — fortlaufend means
+  distinct, not gapless. A manually generated invoice of a scheduled
+  definition is marked with its period, so run-due never re-invoices
+  that period: pre-generating a period with a chosen number pins it.
+- **Never number concurrently.** `run-due` and a manual `generate`
+  running at the same time both derive numbers from the same archive
+  state and can produce duplicates — never run them simultaneously.
+
 ### Running the due engine
 
 ```bash
