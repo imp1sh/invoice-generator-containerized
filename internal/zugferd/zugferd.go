@@ -257,13 +257,32 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	// Seller
 	open("ram:ApplicableHeaderTradeAgreement")
 	open("ram:SellerTradeParty")
+	// BT-29: the seller identification. A business without a USt-IdNr
+	// (§19 UStG / Kleinunternehmer) carries its Steuernummer here: the
+	// official schematron's BR-CO-26 accepts this identifier, but not the
+	// FC-scheme tax registration (BT-32) alone.
+	if cfg.Company.VatID == "" && cfg.Company.TaxNumber != "" {
+		w("<ram:ID>%s</ram:ID>", xmlEsc(cfg.Company.TaxNumber))
+	}
 	w("<ram:Name>%s</ram:Name>", xmlEsc(cfg.Company.Name))
-	open("ram:PostalTradeAddress")
-	w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(cfg.Company.ZIP))
-	w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Company.Address))
-	w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Company.City))
-	w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(sellerCountry))
-	closeTag("ram:PostalTradeAddress")
+	// Empty elements are invalid (they fail PEPPOL-EN16931-R008): every
+	// element is written only when it carries data.
+	if cfg.Company.ZIP != "" || cfg.Company.Address != "" || cfg.Company.City != "" || sellerCountry != "" {
+		open("ram:PostalTradeAddress")
+		if cfg.Company.ZIP != "" {
+			w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(cfg.Company.ZIP))
+		}
+		if cfg.Company.Address != "" {
+			w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Company.Address))
+		}
+		if cfg.Company.City != "" {
+			w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Company.City))
+		}
+		if sellerCountry != "" {
+			w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(sellerCountry))
+		}
+		closeTag("ram:PostalTradeAddress")
+	}
 	if cfg.Company.Email != "" {
 		open("ram:URIUniversalCommunication")
 		w(`<ram:URIID schemeID="EM">%s</ram:URIID>`, xmlEsc(cfg.Company.Email))
@@ -284,15 +303,27 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	// Buyer
 	open("ram:BuyerTradeParty")
 	w("<ram:Name>%s</ram:Name>", xmlEsc(cfg.Customer.Name))
-	open("ram:PostalTradeAddress")
+	// Same as above: no empty elements — the address block appears only
+	// with the parts that carry data.
 	zip := cfg.Customer.ZIP
 	zip = strings.TrimPrefix(zip, "D-")
 	zip = strings.TrimPrefix(zip, "DE-")
-	w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(zip))
-	w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Customer.Address))
-	w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Customer.City))
-	w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(buyerCountry))
-	closeTag("ram:PostalTradeAddress")
+	if zip != "" || cfg.Customer.Address != "" || cfg.Customer.City != "" || buyerCountry != "" {
+		open("ram:PostalTradeAddress")
+		if zip != "" {
+			w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(zip))
+		}
+		if cfg.Customer.Address != "" {
+			w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Customer.Address))
+		}
+		if cfg.Customer.City != "" {
+			w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Customer.City))
+		}
+		if buyerCountry != "" {
+			w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(buyerCountry))
+		}
+		closeTag("ram:PostalTradeAddress")
+	}
 	if cfg.Customer.VatID != "" {
 		open("ram:SpecifiedTaxRegistration")
 		w(`<ram:ID schemeID="VA">%s</ram:ID>`, xmlEsc(cfg.Customer.VatID))

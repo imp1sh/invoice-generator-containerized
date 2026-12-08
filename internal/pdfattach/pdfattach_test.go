@@ -54,7 +54,7 @@ func TestEmbedFacturXPreservesPDFAndAddsNamedAttachment(t *testing.T) {
 	writeTestPDF(t, pdfPath)
 
 	xml := []byte(`<?xml version="1.0"?><invoice>2026-0007</invoice>`)
-	if err := EmbedFacturX(t.Context(), pdfPath, xml); err != nil {
+	if err := EmbedFacturX(t.Context(), pdfPath, xml, "Rechnung 2026-0007", "BASIC"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,6 +106,43 @@ func TestEmbedFacturXPreservesPDFAndAddsNamedAttachment(t *testing.T) {
 	if af := catalog.ArrayEntry("AF"); len(af) != 1 {
 		t.Fatalf("catalog AF array = %+v, want one attachment", af)
 	}
+
+	// The XMP declares the PDF/A-3B flavour, the Factur-X profile and
+	// the legacy ZUGFeRD entries; the sRGB output intent anchors the
+	// document colours.
+	metaObj, found := catalog.Find("Metadata")
+	if !found {
+		t.Fatal("catalog Metadata (XMP) is missing")
+	}
+	metaSD, _, err := pdfCtx.DereferenceStreamDict(metaObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := metaSD.Decode(); err != nil {
+		t.Fatal(err)
+	}
+	xmp := string(metaSD.Content)
+	for _, want := range []string{
+		"pdfaid:part>3<", "pdfaid:conformance>B<",
+		"fx:Profile>BASIC<", "fx:DocumentFileName>factur-x.xml<",
+		"zf:ConformanceLevel>BASIC<",
+		"urn:factur-x:pdf:Schema", "urn:ferd:pdfa:CrossIndustryDocument:invoice:1c0",
+	} {
+		if !strings.Contains(xmp, want) {
+			t.Errorf("XMP lacks %s", want)
+		}
+	}
+	intents := catalog.ArrayEntry("OutputIntents")
+	if len(intents) != 1 {
+		t.Fatalf("catalog OutputIntents = %+v, want one entry", intents)
+	}
+	intent, err := pdfCtx.DereferenceDict(intents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := intent.NameEntry("S"); s == nil || *s != "GTS_PDFA1" {
+		t.Fatalf("output intent S = %v, want GTS_PDFA1", s)
+	}
 	extractDir := filepath.Join(dir, "attachments")
 	if err := os.Mkdir(extractDir, 0700); err != nil {
 		t.Fatal(err)
@@ -154,7 +191,7 @@ func TestEmbedFacturXRejectsEmptyXML(t *testing.T) {
 	// A valid PDF, so only the empty-XML guard can make this fail.
 	pdfPath := filepath.Join(t.TempDir(), "invoice.pdf")
 	writeTestPDF(t, pdfPath)
-	err := EmbedFacturX(t.Context(), pdfPath, nil)
+	err := EmbedFacturX(t.Context(), pdfPath, nil, "Rechnung", "BASIC")
 	if err == nil || !strings.Contains(err.Error(), "empty Factur-X XML") {
 		t.Fatalf("expected empty XML to be rejected, got %v", err)
 	}
@@ -165,7 +202,7 @@ func TestEmbedFacturXHonoursCancelledContext(t *testing.T) {
 	writeTestPDF(t, pdfPath)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := EmbedFacturX(ctx, pdfPath, []byte("<invoice/>")); err == nil {
+	if err := EmbedFacturX(ctx, pdfPath, []byte("<invoice/>"), "Rechnung", "BASIC"); err == nil {
 		t.Fatal("expected a cancelled context to stop embedding")
 	}
 }
@@ -181,7 +218,7 @@ func TestEmbedFacturXUpdatesSymlinkTarget(t *testing.T) {
 	if err := os.Symlink(realPath, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := EmbedFacturX(t.Context(), link, []byte("<invoice/>")); err != nil {
+	if err := EmbedFacturX(t.Context(), link, []byte("<invoice/>"), "Rechnung", "BASIC"); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {

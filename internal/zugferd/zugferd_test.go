@@ -265,8 +265,46 @@ func TestGenerateCIITaxNumberOnlySeller(t *testing.T) {
 	if !strings.Contains(s, `<ram:ID schemeID="FC">12/345/67890</ram:ID>`) {
 		t.Error("seller tax number (BT-32) missing from the XML")
 	}
+	// BT-29: the schematron's BR-CO-26 needs the seller identification
+	// for a business without a USt-IdNr — the tax number, as plain ram:ID.
+	if !strings.Contains(s, "<ram:ID>12/345/67890</ram:ID>") {
+		t.Error("seller identifier (BT-29) missing from the XML")
+	}
 	if strings.Contains(s, "DE123456789") {
 		t.Error("the seller's emptied VAT ID must not appear in the XML")
+	}
+	if strings.Contains(s, "></") {
+		t.Error("empty XML elements present")
+	}
+}
+
+// A customer without a postal address must not produce empty XML
+// elements (PEPPOL-EN16931-R008): the address block is reduced to the
+// parts that carry data.
+func TestGenerateCIIOmitsEmptyAddressElements(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Customer.Address = ""
+	cfg.Customer.ZIP = ""
+	cfg.Customer.City = ""
+	out, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if strings.Contains(s, "></") {
+		t.Error("empty XML elements present")
+	}
+	for _, empty := range []string{
+		"<ram:PostcodeCode></ram:PostcodeCode>",
+		"<ram:LineOne></ram:LineOne>",
+		"<ram:CityName></ram:CityName>",
+	} {
+		if strings.Contains(s, empty) {
+			t.Errorf("empty buyer address element %s written", empty)
+		}
+	}
+	if !strings.Contains(s, "<ram:CountryID>DE<") {
+		t.Error("buyer country is missing")
 	}
 }
 

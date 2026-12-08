@@ -1286,7 +1286,10 @@ func renderDocument(cfg *config.Config, docType config.DocType, loc *locale.Loca
 		// renderers, so the fallback can't drop the XML and every output
 		// gets the Factur-X /AF + /AFRelationship entries.
 		if ro.Zugferd {
-			if err := pdfattach.EmbedFacturX(ctx, pdfPath, zugferdXML); err != nil {
+			// The XMP title names the invoice; the profile must match the
+			// guideline ID the CII XML declares (urn:factur-x.eu:1p0:basic).
+			title := fmt.Sprintf("%s %s", loc.Labels.InvoiceTitle, cfg.Invoice.Number)
+			if err := pdfattach.EmbedFacturX(ctx, pdfPath, zugferdXML, title, "BASIC"); err != nil {
 				return fmt.Errorf("could not embed ZUGFeRD XML: %w", err)
 			}
 		}
