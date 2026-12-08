@@ -124,10 +124,12 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	if cfg.VAT.Liable && !cfg.VAT.ReverseCharge && cfg.VAT.Rate <= 0 {
 		return nil, fmt.Errorf("vat.rate must be greater than 0 when vat.liable is true (EN 16931 BR-S-05)")
 	}
-	// BR-CO-26: the seller needs an identifier the BASIC profile can carry;
-	// a tax number (schemeID FC) alone does not count.
-	if strings.TrimSpace(cfg.Company.VatID) == "" {
-		return nil, fmt.Errorf("company.vat_id is required for an e-invoice (EN 16931 BR-CO-26)")
+	// BR-CO-26: at least one seller tax identifier — the VAT ID (BT-31,
+	// schemeID VA) or the tax number (BT-32, schemeID FC). A small business
+	// without a USt-IdNr (§19 UStG / Kleinunternehmer) invoices with its
+	// Steuernummer/Steuer-ID in BT-32.
+	if strings.TrimSpace(cfg.Company.VatID) == "" && strings.TrimSpace(cfg.Company.TaxNumber) == "" {
+		return nil, fmt.Errorf("an e-invoice needs a seller tax identifier: company.vat_id (USt-IdNr, BT-31) or company.tax_number (Steuernummer/Steuer-ID, BT-32) — EN 16931 BR-CO-26")
 	}
 	for i, it := range cfg.Items {
 		if it.Price < 0 {

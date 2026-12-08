@@ -238,7 +238,7 @@ func TestGenerateCIIMatchesBASICAndCodeLists(t *testing.T) {
 
 func TestGenerateCIIRejectsInvalidEInvoices(t *testing.T) {
 	cases := map[string]func(*config.Config){
-		"BR-CO-26": func(c *config.Config) { c.Company.VatID = ""; c.Company.TaxNumber = "12/345/67890" },
+		"BR-CO-26": func(c *config.Config) { c.Company.VatID = ""; c.Company.TaxNumber = "" },
 		"BR-27":    func(c *config.Config) { c.Items[0].Price = -20 },
 		"BR-CO-25": func(c *config.Config) { c.Invoice.DueDate = ""; c.PayTerms = "" },
 	}
@@ -248,6 +248,25 @@ func TestGenerateCIIRejectsInvalidEInvoices(t *testing.T) {
 		if _, err := GenerateCII(cfg); err == nil || !strings.Contains(err.Error(), rule) {
 			t.Errorf("%s: got %v, want an error naming the rule", rule, err)
 		}
+	}
+}
+
+// BR-CO-26 is satisfied by either seller tax identifier: a small business
+// without a USt-IdNr (§19 UStG) invoices with its Steuernummer in BT-32.
+func TestGenerateCIITaxNumberOnlySeller(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Company.VatID = ""
+	cfg.Company.TaxNumber = "12/345/67890"
+	out, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, `<ram:ID schemeID="FC">12/345/67890</ram:ID>`) {
+		t.Error("seller tax number (BT-32) missing from the XML")
+	}
+	if strings.Contains(s, "DE123456789") {
+		t.Error("the seller's emptied VAT ID must not appear in the XML")
 	}
 }
 

@@ -213,7 +213,10 @@ company:
   city: "Berlin"
   country: "DE"
   email: "info@mycompany.de"
-  vat_id: "DE123456789"
+  vat_id: "DE123456789"        # USt-IdNr (e-invoice BT-31)
+  # tax_number: "12/345/67890" # Steuernummer/Steuer-ID (e-invoice BT-32) —
+  #                             # use it when there is no USt-IdNr; e-invoices
+  #                             # work with either identifier (EN 16931 BR-CO-26)
   bank:
     name: "Sample Bank"
     iban: "DE89 3704 0044 0532 0130 00"
@@ -297,7 +300,10 @@ same references with `valid_until` instead of `due_date`.
 To embed the EN 16931 e-invoice (ZUGFeRD/Factur-X, BASIC profile) into
 the PDF, set `zugferd: true` in the definition (or pass `-zugferd`).
 The flag is kept in the resolved snapshot, so the e-invoice is part of
-the reproducible invoice.
+the reproducible invoice. The e-invoice needs a seller tax identifier —
+either `company.vat_id` (USt-IdNr, BT-31) or `company.tax_number`
+(Steuernummer/Steuer-ID, BT-32); a small business without a USt-IdNr
+(§19 UStG) invoices with its Steuernummer.
 
 ### Email delivery — the invoice is mailed when it is issued
 
