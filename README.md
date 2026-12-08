@@ -466,7 +466,7 @@ condition. All values are pre-formatted in the invoice language:
 Example `mail/de.tmpl`:
 
 ```
-Hallo{{ with .CustomerContact }} {{ . }}{{ end }},
+{{ if .CustomerContact }}Hallo {{ .CustomerContact }},{{ else }}Sehr geehrte Damen und Herren,{{ end }}
 
 anbei die Rechnung {{ .InvoiceNumber }} über {{ .Total }}.
 {{ if .DueDate }}Fällig am {{ .DueDate }}.{{ end }}
@@ -476,6 +476,27 @@ anbei die Rechnung {{ .InvoiceNumber }} über {{ .Total }}.
 Mit freundlichen Grüßen
 {{ .CompanyName }}
 ```
+
+Example `mail/en.tmpl`:
+
+```
+{{ if .CustomerContact }}Dear {{ .CustomerContact }},{{ else }}Dear Sir or Madam,{{ end }}
+
+Please find attached our invoice {{ .InvoiceNumber }} for a total of {{ .Total }}.
+{{ if .DueDate }}Please pay the invoice amount by {{ .DueDate }}.{{ end }}
+
+{{ .PaymentTerms }}
+
+Kind regards
+{{ .CompanyName }}
+```
+
+Both examples branch on `.CustomerContact`: without a contact person the
+greeting falls back to a general salutation instead of rendering a
+bare "Dear,". And note that `payment_terms` is a single company-config
+value — for an English invoice, override it in the definition
+(`payment_terms: "Payable within 14 days ..."`), otherwise the German
+terms appear on the English PDF and mail.
 
 ### Resolved snapshots — reproducibility
 
