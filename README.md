@@ -206,6 +206,10 @@ language: "en"                # de, en, fr, es, it, nl, pt
 color: "#5B9BD5"              # accent color
 currency: "EUR"
 
+# Embed the ZUGFeRD/Factur-X e-invoice into every invoice by default;
+# a definition opts out with `zugferd: false` (or in with true).
+zugferd: true
+
 company:
   name: "My Company GmbH"
   address: "Sample Street 1"
@@ -315,11 +319,15 @@ still accepted for one-off positions. Quotes (`invoice quote`) use the
 same references with `valid_until` instead of `due_date`.
 
 To embed the EN 16931 e-invoice (ZUGFeRD/Factur-X, BASIC profile) into
-the PDF, set `zugferd: true` in the definition (or pass `-zugferd`).
-The flag is kept in the resolved snapshot, so the e-invoice is part of
-the reproducible invoice. The e-invoice needs a seller tax identifier —
-either `company.vat_id` (USt-IdNr, BT-31) or `company.tax_number`
-(Steuernummer/Steuer-ID, BT-32); a small business without a USt-IdNr
+the PDF, set `zugferd: true` once in `company.yaml` — the default for
+every invoice — or per definition; a definition opts out with
+`zugferd: false`, and `-zugferd` forces it on. The effective value is
+written to the resolved snapshot explicitly (including a `false`), so
+the e-invoice mode is part of the reproducible invoice and a later
+company default never sneaks into a re-render. The e-invoice needs a
+seller tax identifier — either `company.vat_id` (USt-IdNr, BT-31) or
+`company.tax_number` (Steuernummer/Steuer-ID, BT-32); a small business
+without a USt-IdNr
 (§19 UStG) invoices with its Steuernummer.
 
 ### Email delivery — the invoice is mailed when it is issued

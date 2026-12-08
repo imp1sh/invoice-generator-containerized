@@ -48,10 +48,13 @@ type Config struct {
 	// invoices the same period twice.
 	Recurring *Recurring `yaml:"recurring,omitempty" toml:"recurring"`
 	// Zugferd embeds the ZUGFeRD/Factur-X e-invoice XML into the PDF —
-	// the config-file equivalent of the -zugferd flag. Keeping it in the
-	// definition (and the resolved snapshot) makes an invoice reproducible
-	// including its e-invoice.
-	Zugferd bool `yaml:"zugferd,omitempty" toml:"zugferd"`
+	// the config-file equivalent of the -zugferd flag. It is a layered
+	// setting: company.yaml provides the default for every invoice, a
+	// definition opts out with `zugferd: false` (or in with true), and
+	// the resolved snapshot records the effective value explicitly — so
+	// re-rendering an issued invoice never picks up a later company
+	// default.
+	Zugferd bool `yaml:"zugferd" toml:"zugferd"`
 	// LanguageOverrides holds per-language variants of the free-text
 	// sender fields (payment_terms, payment_method, notice). They are
 	// applied after the company/definition layering, so the sender's

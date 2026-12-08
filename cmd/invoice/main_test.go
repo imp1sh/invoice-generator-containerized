@@ -2043,3 +2043,80 @@ items:
 		t.Fatalf("re-rendering an issued snapshot below the floor failed: %s", stderr)
 	}
 }
+
+// TestCLIZugferdCompanyDefault: zugferd in company.yaml is the default
+// for every invoice; a definition opts out with zugferd: false. The
+// resolved snapshot records the effective value explicitly, so
+// re-rendering an opted-out invoice stays opted out even while the
+// company default is true.
+func TestCLIZugferdCompanyDefault(t *testing.T) {
+	requireFonts(t)
+	dir, data := setupDataDir(t)
+	f, err := os.OpenFile(filepath.Join(data, "company.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nzugferd: true\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	definition := func(number, extra string) string {
+		return `
+customer: acme
+invoice:
+  number: ` + number + `
+  date: "2026-03-01"
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 1
+` + extra
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(data, "invoices", name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"INVOICE_DATA_DIR=" + data}
+
+	// Company default applies when the definition says nothing.
+	write("inherit.yaml", definition("2026-001", ""))
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "inherit.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if sidecars, _ := filepath.Glob(filepath.Join(data, "out", "*2026-001_factur-x.xml")); len(sidecars) != 1 {
+		t.Fatalf("the company default must produce the e-invoice, sidecars: %v", sidecars)
+	}
+
+	// The definition opts out; the snapshot pins that decision.
+	write("optout.yaml", definition("2026-002", "zugferd: false\n"))
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", filepath.Join("data", "invoices", "optout.yaml")); code != 0 {
+		t.Fatalf("generate failed: %s", stderr)
+	}
+	if sidecars, _ := filepath.Glob(filepath.Join(data, "out", "*2026-002_factur-x.xml")); len(sidecars) != 0 {
+		t.Fatalf("zugferd: false must suppress the e-invoice, sidecars: %v", sidecars)
+	}
+	snaps, _ := filepath.Glob(filepath.Join(data, "out", "*2026-002.yaml"))
+	if len(snaps) != 1 {
+		t.Fatalf("snapshot missing: %v", snaps)
+	}
+	b, err := os.ReadFile(snaps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "zugferd: false") {
+		t.Errorf("the snapshot must record the opt-out explicitly:\n%s", b)
+	}
+
+	// Re-rendering the snapshot keeps it opted out despite the company
+	// default being true.
+	if _, stderr, code := runEnv(t, dir, env, "generate", "-fpdf", snaps[0]); code != 0 {
+		t.Fatalf("re-render failed: %s", stderr)
+	}
+	if sidecars, _ := filepath.Glob(filepath.Join(data, "out", "*2026-002_factur-x.xml")); len(sidecars) != 0 {
+		t.Fatalf("re-render must stay opted out, sidecars: %v", sidecars)
+	}
+}
