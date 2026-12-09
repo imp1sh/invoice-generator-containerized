@@ -18,13 +18,11 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| S8 | Low | Customer files skip the 5 MiB size limit |
 | B12 | Low | `format.currency_symbol` leaks between documents |
 | B13 | Low | TOML `mail` handling |
 | B15 | Low | XML silently defaults a missing country to `DE` |
 | B16 | Low | Non-ASCII attachment filename encoding |
-| B17 | Low | Dead code (`internal/config/archive.go`) |
-| N1–N7 | — | Found during the rework, see below |
+| N2–N7 | — | Found during the rework, see below |
 
 ## a) Bugs
 
@@ -46,7 +44,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | B14 | Low | `run-due -o x.pdf` made every invoice overwrite one file. | ✅ `issue`/`run` accept no output path; names are derived from the number |
 | B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ☐ Make a missing country a configuration error (or omit the address consistently) in `zugferd.go` |
 | B16 | Low | Non-ASCII attachment names are RFC-2047 encoded inside a quoted parameter; HELO was `localhost`. | ◐ HELO uses the sender's domain (`heloName`). ☐ Attachment names: RFC 2231 `filename*=UTF-8''…` |
-| B17 | Low | Docs had drifted; `NumberYear` was dead code. | ◐ Docs rewritten. ☐ `internal/config/archive.go` is now entirely unused (see N1) |
+| B17 | Low | Docs had drifted; `NumberYear` was dead code. | ✅ Docs rewritten; `internal/config/archive.go` (and its test) deleted, the ledger replaced it (N1) |
 
 ## b) Architectural flaws
 
@@ -74,13 +72,13 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | S5 | Low | The mail template path was built from an unchecked language value (`../../x`). | ✅ `languagePattern` before the path; `TestCLIMailLanguageNeverBecomesAPath` |
 | S6 | Low | Delivery log lines printed customer, cc and bcc addresses into VictoriaLogs. | ◐ Logs show counts only. ☐ The ledger keeps recipients and Message-IDs forever: decide a retention/redaction policy (N4) |
 | S7 | Low | Mutable `latest`, provenance never verified, base images not pinned by digest. | ☐ Deploy by digest (Flux image automation), verify attestations, pin base images |
-| S8 | Low | Customer files skipped the 5 MiB limit promised by SECURITY.md. | ☐ `loadCustomerFile` in `internal/config/refs.go` reads without the size check that `loadConfigFile` does |
+| S8 | Low | Customer files skipped the 5 MiB limit promised by SECURITY.md. | ✅ `loadCustomerFile` goes through `loadConfigFile`; `TestResolveReferencedFilesAreSizeLimited` |
 
 ## Found during the rework
 
 | ID | Item |
 |---|---|
-| N1 | `internal/config/archive.go` (and its test) is dead code since the ledger replaced it; delete it (B17) |
+| N1 | ✅ `internal/config/archive.go` (and its test) was dead code since the ledger replaced it; deleted (B17) |
 | N2 | Mail delivery is at-least-once: if the relay accepts the message but writing `.delivered` fails, the next run mails it again. This cannot be exactly-once over SMTP; document it, and consider a `sending` marker plus an operator review path |
 | N3 | `issue --pending` can mail many documents at once. Consider a confirmation threshold, or requiring `--dry-run` first in the docs (already recommended there) |
 | N4 | The ledger stores recipient addresses and Message-IDs. Define retention (e.g. keep the Message-ID, drop addresses after a while) and make `ledger` not print them |
@@ -101,7 +99,6 @@ tests (`go test ./...`, `go test -race ./...`). For the open ones:
 - B15: an e-invoice with an empty `company.country`/`customer.country`
   shows `DE` in the XML only.
 - B16: a mail attachment name with non-ASCII characters.
-- S8: a customer file larger than 5 MiB is read without complaint.
 
 ## Where things are
 

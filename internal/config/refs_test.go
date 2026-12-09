@@ -192,6 +192,46 @@ func TestResolveUnknownKeysAreErrors(t *testing.T) {
 	}
 }
 
+// A customer or product file is a config file like any other: the size
+// limit SECURITY.md promises applies before anything is parsed (S8).
+func TestResolveReferencedFilesAreSizeLimited(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		filepath.Join(dir, "customers", "huge.yaml"),
+		filepath.Join(dir, "products", "huge.yaml"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0750); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(MaxFileSize + 1); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	dirs := Dirs{Customers: filepath.Join(dir, "customers"), Products: filepath.Join(dir, "products")}
+
+	for name, def := range map[string]string{
+		"customer": "customer: huge\n",
+		"product":  "items:\n  - product: huge\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(def), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			err := Resolve(&cfg, dirs)
+			if err == nil || !strings.Contains(err.Error(), "too large") {
+				t.Errorf("Resolve error = %v, want a 'too large' error", err)
+			}
+		})
+	}
+}
+
 func TestMarshalSnapshotRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "products", "p.yaml"), "description: Product X\nunit: month\nprice: 42.5\n")

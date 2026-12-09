@@ -128,14 +128,11 @@ func resolveItem(it *Item, productsDir string) error {
 }
 
 // loadCustomerFile loads a customer file: a flat mapping with the same
-// keys as the inline customer block.
+// keys as the inline customer block, under the same strictness and size
+// limit as every other config file.
 func loadCustomerFile(path string) (*Customer, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	var c Customer
-	if err := DecodeYAML(data, &c); err != nil {
+	if err := loadConfigFile(path, &c); err != nil {
 		return nil, err
 	}
 	return &c, nil
