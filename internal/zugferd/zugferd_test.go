@@ -242,6 +242,9 @@ func TestGenerateCIIRejectsInvalidEInvoices(t *testing.T) {
 		"BR-CO-26": func(c *config.Config) { c.Company.VatID = ""; c.Company.TaxNumber = "" },
 		"BR-27":    func(c *config.Config) { c.Items[0].Price = -20 },
 		"BR-CO-25": func(c *config.Config) { c.Invoice.DueDate = ""; c.PayTerms = "" },
+		// A missing country is never filled in with DE (B15).
+		"BR-9":  func(c *config.Config) { c.Company.Country = "" },
+		"BR-11": func(c *config.Config) { c.Customer.Country = "  " },
 	}
 	for rule, mutate := range cases {
 		cfg := sampleConfig()

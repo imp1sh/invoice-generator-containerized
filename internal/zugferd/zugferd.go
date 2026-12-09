@@ -106,13 +106,7 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 		currency = "EUR"
 	}
 	sellerCountry := code(cfg.Company.Country)
-	if sellerCountry == "" {
-		sellerCountry = "DE"
-	}
 	buyerCountry := code(cfg.Customer.Country)
-	if buyerCountry == "" {
-		buyerCountry = "DE"
-	}
 
 	invoiceID := strings.TrimSpace(string(cfg.Invoice.Number))
 	if invoiceID == "" {
@@ -130,6 +124,16 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	// Steuernummer/Steuer-ID in BT-32.
 	if strings.TrimSpace(cfg.Company.VatID) == "" && strings.TrimSpace(cfg.Company.TaxNumber) == "" {
 		return nil, fmt.Errorf("an e-invoice needs a seller tax identifier: company.vat_id (USt-IdNr, BT-31) or company.tax_number (Steuernummer/Steuer-ID, BT-32) — EN 16931 BR-CO-26")
+	}
+	// BR-9 / BR-11: the seller and the buyer postal address carry a country
+	// code. It is never assumed: the PDF shows no country when none is
+	// configured, so a default would exist in the XML only — and be wrong
+	// for every party outside Germany.
+	if sellerCountry == "" {
+		return nil, fmt.Errorf("an e-invoice needs the seller's country: set company.country, e.g. DE — EN 16931 BR-9")
+	}
+	if buyerCountry == "" {
+		return nil, fmt.Errorf("an e-invoice needs the buyer's country: set the customer's country, e.g. DE — EN 16931 BR-11")
 	}
 	for i, it := range cfg.Items {
 		if it.Price < 0 {
@@ -304,23 +308,20 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	}
 	w("<ram:Name>%s</ram:Name>", xmlEsc(cfg.Company.Name))
 	// Empty elements are invalid (they fail PEPPOL-EN16931-R008): every
-	// element is written only when it carries data.
-	if cfg.Company.ZIP != "" || cfg.Company.Address != "" || cfg.Company.City != "" || sellerCountry != "" {
-		open("ram:PostalTradeAddress")
-		if cfg.Company.ZIP != "" {
-			w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(cfg.Company.ZIP))
-		}
-		if cfg.Company.Address != "" {
-			w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Company.Address))
-		}
-		if cfg.Company.City != "" {
-			w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Company.City))
-		}
-		if sellerCountry != "" {
-			w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(sellerCountry))
-		}
-		closeTag("ram:PostalTradeAddress")
+	// element but the mandatory country is written only when it carries
+	// data.
+	open("ram:PostalTradeAddress")
+	if cfg.Company.ZIP != "" {
+		w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(cfg.Company.ZIP))
 	}
+	if cfg.Company.Address != "" {
+		w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Company.Address))
+	}
+	if cfg.Company.City != "" {
+		w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Company.City))
+	}
+	w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(sellerCountry))
+	closeTag("ram:PostalTradeAddress")
 	if cfg.Company.Email != "" {
 		open("ram:URIUniversalCommunication")
 		w(`<ram:URIID schemeID="EM">%s</ram:URIID>`, xmlEsc(cfg.Company.Email))
@@ -341,27 +342,23 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	// Buyer
 	open("ram:BuyerTradeParty")
 	w("<ram:Name>%s</ram:Name>", xmlEsc(cfg.Customer.Name))
-	// Same as above: no empty elements — the address block appears only
-	// with the parts that carry data.
+	// Same as above: no empty elements — only the parts that carry data,
+	// and the mandatory country.
 	zip := cfg.Customer.ZIP
 	zip = strings.TrimPrefix(zip, "D-")
 	zip = strings.TrimPrefix(zip, "DE-")
-	if zip != "" || cfg.Customer.Address != "" || cfg.Customer.City != "" || buyerCountry != "" {
-		open("ram:PostalTradeAddress")
-		if zip != "" {
-			w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(zip))
-		}
-		if cfg.Customer.Address != "" {
-			w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Customer.Address))
-		}
-		if cfg.Customer.City != "" {
-			w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Customer.City))
-		}
-		if buyerCountry != "" {
-			w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(buyerCountry))
-		}
-		closeTag("ram:PostalTradeAddress")
+	open("ram:PostalTradeAddress")
+	if zip != "" {
+		w("<ram:PostcodeCode>%s</ram:PostcodeCode>", xmlEsc(zip))
 	}
+	if cfg.Customer.Address != "" {
+		w("<ram:LineOne>%s</ram:LineOne>", xmlEsc(cfg.Customer.Address))
+	}
+	if cfg.Customer.City != "" {
+		w("<ram:CityName>%s</ram:CityName>", xmlEsc(cfg.Customer.City))
+	}
+	w("<ram:CountryID>%s</ram:CountryID>", xmlEsc(buyerCountry))
+	closeTag("ram:PostalTradeAddress")
 	if cfg.Customer.VatID != "" {
 		open("ram:SpecifiedTaxRegistration")
 		w(`<ram:ID schemeID="VA">%s</ram:ID>`, xmlEsc(cfg.Customer.VatID))

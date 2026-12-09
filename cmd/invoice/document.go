@@ -409,5 +409,16 @@ func validateDocument(cfg *config.Config, docType config.DocType) error {
 		// declares standard-rated VAT at 0% (EN 16931 BR-S-05).
 		add("vat.rate must be greater than 0 when vat.liable is true (set vat.liable: false for VAT-exempt invoices)")
 	}
+	if cfg.Zugferd && docType == config.DocInvoice {
+		// An e-invoice states both countries (EN 16931 BR-9, BR-11) and
+		// never guesses one. Checked here as well as in the generator, so
+		// the problem shows before a number is claimed.
+		if strings.TrimSpace(cfg.Company.Country) == "" {
+			add("company.country is required for an e-invoice (set it in company.yaml, e.g. country: DE — or turn the e-invoice off with zugferd: false)")
+		}
+		if strings.TrimSpace(cfg.Customer.Country) == "" {
+			add("customer.country is required for an e-invoice (set it in the customer file, e.g. country: DE — or turn the e-invoice off with zugferd: false)")
+		}
+	}
 	return errors.Join(errs...)
 }

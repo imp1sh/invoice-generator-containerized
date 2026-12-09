@@ -231,7 +231,7 @@ company:
   address: "Sample Street 1"
   zip: "12345"
   city: "Berlin"
-  country: "DE"
+  country: "DE"                # required for an e-invoice
   email: "info@mycompany.de"
   vat_id: "DE123456789"        # USt-IdNr (e-invoice BT-31)
   # tax_number: "12/345/67890" # Steuernummer/Steuer-ID (e-invoice BT-32) —
@@ -297,7 +297,7 @@ email: "jane@client.de"
 address: "Client Road 42"
 zip: "54321"
 city: "Munich"
-country: "DE"
+country: "DE"                 # required for an e-invoice
 vat_id: "DE987654321"          # required for reverse charge
 ```
 
@@ -377,7 +377,11 @@ every invoice — or per definition; a definition opts out with
 explicitly (including a `false`). The e-invoice needs a seller tax
 identifier — either `company.vat_id` (USt-IdNr, BT-31) or
 `company.tax_number` (Steuernummer/Steuer-ID, BT-32); a small business
-without a USt-IdNr (§19 UStG) invoices with its Steuernummer.
+without a USt-IdNr (§19 UStG) invoices with its Steuernummer. It also
+states the country of both parties (BR-9, BR-11), so `company.country`
+and the customer's `country` must be set — a missing one is an error
+before a number is claimed, never a guessed `DE`. Without an e-invoice
+(`zugferd: false`) a missing country is fine: the PDF shows none.
 
 ### Email delivery — mailed once, when it is issued
 

@@ -16,7 +16,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| B15 | Low | XML silently defaults a missing country to `DE` |
 | B16 | Low | Non-ASCII attachment filename encoding |
 | N2–N8 | — | Found during the rework, see below |
 
@@ -38,7 +37,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | B12 | Low | `format.currency_symbol` is stored in a process-global map and leaks into later documents; `send` never applies it. | ✅ The symbol is part of the per-document `Locale`; `RegisterCurrencySymbol` and the global write are gone, and a resend builds the same locale. `TestCLICurrencySymbolStaysWithItsDocument`, `TestCurrencySymbolStaysWithItsDocument` |
 | B13 | Low | TOML `mail = true` is rejected; `[mail] cc = […]` sends nothing but is recorded as a delivery request. | ✅ `MailRequest.UnmarshalTOML` accepts the same two forms as YAML (a bool, or a `[mail]` table whose only key is `cc`, which enables delivery) and checks the keys itself, because the TOML decoder counts everything under an unmarshaler as decoded. `TestMailRequestFormsAgreeInYAMLAndTOML`, `TestMailRequestLayersInTOML`, `TestCLIMailInTOMLDefinitions` |
 | B14 | Low | `run-due -o x.pdf` made every invoice overwrite one file. | ✅ `issue`/`run` accept no output path; names are derived from the number |
-| B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ☐ Make a missing country a configuration error (or omit the address consistently) in `zugferd.go` |
+| B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ✅ A missing country is a configuration error (EN 16931 BR-9, BR-11), in `GenerateCII` and — so that it shows before a number is claimed — in `validateDocument`; without an e-invoice (`zugferd: false`) a missing country is still fine. **Needs `country:` in `company.yaml` and in every customer file of the data volume** that gets an e-invoice. `TestCLIEInvoiceNeedsBothCountries`, `TestGenerateCIIRejectsInvalidEInvoices` |
 | B16 | Low | Non-ASCII attachment names are RFC-2047 encoded inside a quoted parameter; HELO was `localhost`. | ◐ HELO uses the sender's domain (`heloName`). ☐ Attachment names: RFC 2231 `filename*=UTF-8''…` |
 | B17 | Low | Docs had drifted; `NumberYear` was dead code. | ✅ Docs rewritten; `internal/config/archive.go` (and its test) deleted, the ledger replaced it (N1) |
 
@@ -89,8 +88,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 The review's probes were ad-hoc; the fixed findings now have permanent
 tests (`go test ./...`, `go test -race ./...`). For the open ones:
 
-- B15: an e-invoice with an empty `company.country`/`customer.country`
-  shows `DE` in the XML only.
 - B16: a mail attachment name with non-ASCII characters.
 
 ## Where things are

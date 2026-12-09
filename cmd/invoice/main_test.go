@@ -185,6 +185,7 @@ func setupDataDir(t *testing.T) (dir, data string, env []string) {
 		"company.yaml": `
 company:
   name: Test GmbH
+  country: DE
   vat_id: DE123456789
 vat:
   liable: true
@@ -508,6 +509,67 @@ zugferd: true
 	html := readFile(t, outFile(t, data, "*.html"))
 	if !strings.Contains(html, "Steuerschuldnerschaft des Leistungsempfängers") || strings.Contains(html, "Steuer (19%)") {
 		t.Error("a reverse charge invoice carries the note and no VAT")
+	}
+}
+
+// An e-invoice states the country of both parties and never guesses one:
+// the XML used to say DE where the PDF showed no country at all (B15).
+// The problem is reported before a number is claimed; without an
+// e-invoice a missing country is fine — the PDF shows none.
+func TestCLIEInvoiceNeedsBothCountries(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	appendCompany(t, data, "zugferd: true\n")
+	writeDefinition(t, data, "hosting", hostingInvoice)
+	companyFile := filepath.Join(data, "company.yaml")
+	customerFile := filepath.Join(data, "customers", "acme.yaml")
+	original := map[string]string{companyFile: readFile(t, companyFile), customerFile: readFile(t, customerFile)}
+	// setCountries rewrites both files from the originals: with the
+	// country line, or without it.
+	setCountries := func(seller, buyer bool) {
+		t.Helper()
+		for file, has := range map[string]bool{companyFile: seller, customerFile: buyer} {
+			var keep []string
+			for _, line := range strings.Split(original[file], "\n") {
+				if has || strings.TrimSpace(line) != "country: DE" {
+					keep = append(keep, line)
+				}
+			}
+			if err := os.WriteFile(file, []byte(strings.Join(keep, "\n")), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(readFile(t, file), "country:"); got != has {
+				t.Fatalf("%s: country present = %v, want %v", file, got, has)
+			}
+		}
+	}
+	claimed := func() bool {
+		_, ok := readLedger(t, data).Lookup(num("inv", 1))
+		return ok
+	}
+
+	setCountries(false, true)
+	if _, stderr := mustFail(t, dir, env, "issue", "-fpdf", "hosting"); !strings.Contains(stderr, "company.country is required for an e-invoice") {
+		t.Errorf("a seller without a country: %s", stderr)
+	}
+	setCountries(true, false)
+	if _, stderr := mustFail(t, dir, env, "issue", "-fpdf", "hosting"); !strings.Contains(stderr, "customer.country is required for an e-invoice") {
+		t.Errorf("a buyer without a country: %s", stderr)
+	}
+	setCountries(false, false)
+	stdout, stderr := mustFail(t, dir, env, "issue", "-fpdf", "hosting")
+	if both := stdout + stderr; !strings.Contains(both, "company.country is required") || !strings.Contains(both, "customer.country is required") {
+		t.Errorf("both problems are reported at once: %s", both)
+	}
+	if claimed() {
+		t.Fatal("a number was claimed for a document that cannot be issued")
+	}
+
+	// Neither party has a country, and there is no e-invoice: issued.
+	writeDefinition(t, data, "hosting", hostingInvoice+"zugferd: false\n")
+	mustRun(t, dir, env, "issue", "-fpdf", "hosting")
+	if !claimed() || countOut(t, data, "*_factur-x.xml") != 0 {
+		t.Error("the invoice must be issued without an e-invoice")
 	}
 }
 
