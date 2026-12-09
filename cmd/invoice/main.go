@@ -57,6 +57,8 @@ USAGE
   invoice issue <definition>...      Issue an offer or a one-off invoice, or
                                      approve a recurring definition and bill
                                      its due periods
+  invoice issue --pending            Issue every definition that was never
+                                     issued (what invoice run lists)
   invoice preview <definition>       Render what issue would produce, without
                                      a number (nothing is recorded or mailed)
   invoice run                        The daily run: bill approved recurring
@@ -101,7 +103,9 @@ ISSUING
   definition again does nothing. A changed offer becomes a revision
   with a new number; a changed invoice is refused. Remove kind: offer
   from an issued offer's definition to issue the invoice for it.
-  invoice preview shows the result first.
+  invoice issue --pending does that for every definition that was never
+  issued, in id order; add --dry-run to see them first. invoice preview
+  shows one result first.
 
 NUMBERS
   <prefix>-<year>-<seq>, e.g. inv-2026-031 and off-2026-001: one
@@ -152,6 +156,8 @@ FLAGS (issue, preview, run)
   -dry-run                  Only print what would happen
   --allow-same-content      (issue) issue content that was already issued
                             under another id
+  --pending                 (issue) every definition that was never issued,
+                            instead of the ones named on the command line
 
 RENDERERS
   Default: HTML template → Chrome/Chromium/Edge → PDF (best quality).

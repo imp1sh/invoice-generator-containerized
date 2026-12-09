@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -180,25 +181,41 @@ func (s *session) dryRunNumber(kind ledger.Kind, prefix string, year, floor int)
 func handleIssue(args []string) {
 	fs, fl := newCommandFlags("issue")
 	allowSame := fs.Bool("allow-same-content", false, "Issue even if this exact content was already issued under another id")
+	pending := fs.Bool("pending", false, "Issue every definition that was never issued (what invoice run lists as not issued)")
 	positional := parseInterspersed(fs, args)
-	if len(positional) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice issue <definition>... — issue offers and one-off invoices, approve recurring definitions")
+	switch {
+	case *pending && len(positional) > 0:
+		fmt.Fprintln(os.Stderr, "Error: --pending takes no definitions — it issues every definition that was never issued")
+		os.Exit(1)
+	case !*pending && len(positional) == 0:
+		fmt.Fprintln(os.Stderr, "Usage: invoice issue <definition>... | --pending — issue offers and one-off invoices, approve recurring definitions")
 		os.Exit(1)
 	}
+
 	invoicesDir := resolveDirs(*fl.companyPath, *fl.customersDir, *fl.productsDir, *fl.invoicesDir, *fl.outDir, "").Invoices
 	var paths []string
-	for _, arg := range positional {
-		path, err := resolveDefinitionArg(arg, invoicesDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+	if !*pending {
+		for _, arg := range positional {
+			path, err := resolveDefinitionArg(arg, invoicesDir)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			paths = append(paths, path)
 		}
-		paths = append(paths, path)
 	}
-	s, err := openSession(fl, paths[0], false)
+	configPath := ""
+	if len(paths) > 0 {
+		configPath = paths[0]
+	}
+	s, err := openSession(fl, configPath, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+	if *pending {
+		s.issuePending(*allowSame)
+		s.finish()
 	}
 	for _, path := range paths {
 		src, err := readDefinition(path)
@@ -210,6 +227,34 @@ func handleIssue(args []string) {
 		}
 	}
 	s.finish()
+}
+
+// issuePending issues every definition that was never issued: no records
+// in the ledger and no approval. These are exactly the definitions
+// `invoice run` lists as "Not issued yet".
+func (s *session) issuePending(allowSame bool) {
+	defs, problems := definitionIndex(s.dirs.Invoices)
+	for _, p := range problems {
+		if s.fail(p) {
+			return
+		}
+	}
+	ids := make([]string, 0, len(defs))
+	for id := range defs {
+		if len(s.led.ForDefinition(id)) == 0 && s.led.LatestApproval(id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		fmt.Println("Nothing to issue: every definition has been issued or approved")
+		return
+	}
+	for _, id := range ids {
+		if err := s.issueDefinition(defs[id], allowSame); err != nil && s.fail(err) {
+			return
+		}
+	}
 }
 
 // issueDefinition issues what a definition asks for and the ledger does

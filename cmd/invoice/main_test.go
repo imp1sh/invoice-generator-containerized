@@ -1264,3 +1264,49 @@ func TestCLIRecurringServicePeriods(t *testing.T) {
 		}
 	}
 }
+
+// --pending issues every definition that was never issued, in id order.
+func TestCLIIssuePending(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	writeDefinition(t, data, "hosting", hostingInvoice)
+	writeDefinition(t, data, "offer", "kind: offer\ncustomer: acme\nitems:\n  - product: consulting\n")
+	writeDefinition(t, data, "later", recurringDefinition(monthStart(0), monthStart(0), 1))
+
+	dry := mustRun(t, dir, env, "issue", "-fpdf", "--dry-run", "--pending")
+	for _, want := range []string{
+		"Would issue invoice " + num("inv", 1) + " for hosting",
+		"Would approve later",
+		"Would issue invoice " + num("inv", 2) + " for later, period " + monthStart(0).Format("2006-01"),
+		"Would issue offer " + num("off", 1) + " for offer",
+	} {
+		if !strings.Contains(dry, want) {
+			t.Errorf("dry run lacks %q:\n%s", want, dry)
+		}
+	}
+	if len(readLedger(t, data).Entries()) != 0 || countOut(t, data, "*.pdf") != 0 {
+		t.Fatal("a dry run must not write")
+	}
+
+	mustRun(t, dir, env, "issue", "-fpdf", "--pending")
+	l := readLedger(t, data)
+	if n := len(l.Entries()); n != 3 {
+		t.Fatalf("expected 3 documents, got %d", n)
+	}
+	if e := mustEntry(t, data, num("inv", 1)); e.Claim.Definition != "hosting" {
+		t.Errorf("hosting: %+v", e.Claim)
+	}
+	if e := mustEntry(t, data, num("inv", 2)); e.Claim.Period != monthStart(0).Format("2006-01") {
+		t.Errorf("the recurring definition must be billed: %+v", e.Claim)
+	}
+	if e := mustEntry(t, data, num("off", 1)); e.Claim.Kind != ledger.KindOffer {
+		t.Errorf("offer: %+v", e.Claim)
+	}
+
+	if again := mustRun(t, dir, env, "issue", "-fpdf", "--pending"); !strings.Contains(again, "Nothing to issue") {
+		t.Errorf("a second --pending must find nothing: %s", again)
+	}
+	if _, stderr := mustFail(t, dir, env, "issue", "--pending", "hosting"); !strings.Contains(stderr, "--pending takes no definitions") {
+		t.Errorf("--pending with a definition: %s", stderr)
+	}
+}

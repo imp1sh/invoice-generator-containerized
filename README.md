@@ -22,7 +22,8 @@ recurring invoices run on a Kubernetes CronJob.
   issued and recorded in `out/lists/` with the hashes of the issued
   files. A number is never issued twice and never reused.
 - **Explicit issuing**: nothing is issued for the first time unless it
-  is named with `invoice issue`; `invoice preview` shows the result first
+  is named with `invoice issue` (one definition, or `--pending` for every
+  definition that was never issued); `invoice preview` shows the result first
 - **Offers that become invoices**: an offer has its own sequence and
   never an e-invoice; removing `kind: offer` issues the invoice for it,
   at the offered prices
@@ -790,6 +791,7 @@ The most useful commands inside the container:
 |---|---|
 | `preview <definition>` | render without a number; nothing is recorded or mailed |
 | `issue <definition>...` | issue offers and one-off invoices, approve recurring definitions |
+| `issue --pending [--dry-run]` | the same for every definition that was never issued |
 | `run [--dry-run]` | the daily run |
 | `send <number>` | send an issued document again (`--record-only --note "…"` records a delivery made another way) |
 | `void <number> --reason "…"` | abandon an incomplete claim |

@@ -54,6 +54,8 @@ context and node placement stay identical. `k8s/invoice.sh` does the
 ```bash
 k8s/invoice.sh preview acme-relaunch
 k8s/invoice.sh issue acme-relaunch
+k8s/invoice.sh issue --pending --dry-run   # everything never issued, listed
+k8s/invoice.sh issue --pending             # ... and issued
 k8s/invoice.sh run --dry-run
 k8s/invoice.sh send inv-2026-031
 k8s/invoice.sh void inv-2026-031 --reason "definition was wrong"
