@@ -1,0 +1,17 @@
+# German, standard-rated; items carry a month and a day as date of service
+# (BG-26 per line).
+language: de
+customer: acme
+invoice:
+  due_days: 14
+items:
+  - product: hosting
+    quantity: 2
+    comment: "November 2026"
+    date: "2026-11"
+  - description: "Beratung"
+    details: "Architektur-Workshop"
+    quantity: 3.5
+    unit: "h"
+    price: 95.0
+    date: "2026-11-20"

@@ -1,0 +1,11 @@
+# B2B supply to another EU country: the recipient owes the VAT (category AE).
+customer: dublin
+vat:
+  reverse_charge: true
+invoice:
+  due_days: 30
+items:
+  - description: "Software licence"
+    quantity: 1
+    price: 2500.0
+    date: "2026-12-01"

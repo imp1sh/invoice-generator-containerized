@@ -1,0 +1,14 @@
+# No VAT is charged (a small business under § 19 UStG): category E.
+language: de
+customer: acme
+vat:
+  liable: false
+notice: "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+invoice:
+  due_days: 14
+items:
+  - description: "Redaktionelle Arbeit"
+    quantity: 4
+    unit: "h"
+    price: 60.0
+    date: "2026-11-12"

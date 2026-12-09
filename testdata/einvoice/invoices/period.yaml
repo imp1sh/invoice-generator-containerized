@@ -1,0 +1,15 @@
+# A range as date of service: every item is dated, so the invoice period
+# (BG-14) carries the time of supply.
+customer: acme
+invoice:
+  due_days: 30
+items:
+  - description: "Support retainer Q4"
+    quantity: 1
+    price: 450.0
+    from: "2026-10-01"
+    to: "2026-12-31"
+  - description: "Emergency call-out"
+    quantity: 1
+    price: 120.0
+    date: "2026-11-05"

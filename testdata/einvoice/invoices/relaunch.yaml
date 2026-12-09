@@ -1,0 +1,13 @@
+# Issued as an offer first (an offer never carries an e-invoice); the script
+# then removes "kind: offer" and issues the invoice for it, which names the
+# offer in its notes (BT-22).
+kind: offer
+customer: acme
+invoice:
+  valid_days: 30
+  due_days: 14
+items:
+  - description: "Website relaunch"
+    quantity: 1
+    price: 4800.0
+    date: "2026-12-15"

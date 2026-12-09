@@ -26,3 +26,7 @@ jobs:
           go-version: stable
       - name: Fail if a direct dependency is outdated
         run: bash scripts/check-deps-fresh.sh
+      # Dependabot cannot bump the e-invoice validator, a jar that the
+      # conformance script downloads.
+      - name: Fail if the e-invoice validator is outdated
+        run: bash scripts/check-validator-fresh.sh

@@ -1,0 +1,8 @@
+name: "Acme Corp GmbH"
+contact: "Jane Doe"
+email: "jane.doe@acme.test"
+address: "Kundenweg 42"
+zip: "80331"
+city: "München"
+country: "DE"
+vat_id: "DE987654321"

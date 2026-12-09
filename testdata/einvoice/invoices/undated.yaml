@@ -1,0 +1,12 @@
+# No item has a date: the invoice date is the time of supply (BT-72), and
+# the notes go into the e-invoice (BT-22).
+customer: acme
+invoice:
+  due_days: 14
+notes: "Thank you for your order."
+items:
+  - product: hosting
+    quantity: 1
+  - description: "Setup fee"
+    quantity: 1
+    price: 150.0

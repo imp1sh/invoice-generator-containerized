@@ -1,0 +1,17 @@
+# A sub-cent unit price (BT-146 keeps its decimals: 1000 x 0.125 = 125.00)
+# and a credit line (a negative quantity, since BR-27 forbids a negative
+# price).
+customer: acme
+invoice:
+  due_days: 14
+notes: "Metered usage of November 2026, less a goodwill credit."
+items:
+  - description: "Power"
+    quantity: 1000
+    unit: "kWh"
+    price: 0.125
+    date: "2026-11"
+  - description: "Goodwill credit"
+    quantity: -1
+    price: 25.0
+    date: "2026-11-30"

@@ -1,0 +1,26 @@
+# Fixture data volume for scripts/validate-einvoices.sh: made-up people and
+# a made-up IBAN (the usual German documentation example). Nothing here is
+# real business data.
+language: en
+zugferd: true
+
+company:
+  name: "Example Software GmbH"
+  address: "Musterstrasse 1"
+  zip: "10115"
+  city: "Berlin"
+  country: "DE"
+  email: "billing@example-software.test"
+  phone: "+49 30 1234567"
+  vat_id: "DE123456789"
+  bank:
+    name: "Example Bank"
+    iban: "DE89 3704 0044 0532 0130 00"
+    bic: "COBADEFFXXX"
+
+vat:
+  liable: true
+  rate: 19.0
+
+payment_terms: "Payable within 14 days of the invoice date."
+payment_method: "Bank transfer"

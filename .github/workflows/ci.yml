@@ -120,6 +120,38 @@ jobs:
           path: coverage.out
           retention-days: 14
 
+  # Issues the fixture documents with both renderers and validates them
+  # with the Mustang validator: the Factur-X / EN 16931 schema and
+  # schematron, and PDF/A-3. The unit tests only check our own idea of
+  # conformance; this is the external check (scripts/validate-einvoices.sh).
+  einvoice:
+    name: E-invoice conformance (Mustang)
+    needs: [checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      # Both renderers are validated: Chrome for the HTML layout, the TTF
+      # fonts for the built-in one. The runner ships Java for the validator.
+      - name: Chrome + fonts
+        run: |
+          if ! dpkg -s fonts-liberation google-chrome-stable >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-liberation google-chrome-stable
+          fi
+          echo "INVOICE_CHROME=$(command -v google-chrome-stable)" >> "$GITHUB_ENV"
+
+      - name: Validate the e-invoices
+        env:
+          REQUIRE_CHROME: "1"
+        run: scripts/validate-einvoices.sh
+
   # Builds every release target (linux amd64/arm64) with the real GoReleaser
   # config, including archives, checksums and SBOMs, so a broken release
   # setup fails here and not after a tag is pushed.

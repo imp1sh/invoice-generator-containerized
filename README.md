@@ -865,6 +865,8 @@ internal/pdfattach/     embeds the Factur-X XML into the PDF
 internal/mail/          SMTP delivery of issued documents
 internal/paperless/     Paperless-ngx REST API upload
 docs/design/            design notes (issuing.md: numbers, ledger, offers)
+scripts/                CI checks: e-invoice validation, dependency freshness
+testdata/einvoice/      fixture data volume for the e-invoice validation
 Dockerfile              Alpine + Chromium + the static binary
 container-compose.yaml  reference deployment for plain container hosts
 k8s/                    PVCs, CronJob, Jobs, populate helper
@@ -907,14 +909,30 @@ for the full policy. In short:
 
 Every push and pull request runs: `gofmt`, `go vet`, `go mod tidy`/`verify`
 checks, `golangci-lint`, `actionlint` + `shellcheck`, the full test suite
-with the race detector (two Go releases), a GoReleaser snapshot build,
-CodeQL, gitleaks and `govulncheck`. A scheduled workflow
+with the race detector (two Go releases), the e-invoice conformance check
+(below), a GoReleaser snapshot build, CodeQL, gitleaks and `govulncheck`.
+A scheduled workflow
 ([.github/workflows/deps.yml](.github/workflows/deps.yml)) checks that
-direct Go dependencies are current; Dependabot opens the update pull
-requests. The multi-arch `main` image is published only after CI has
-passed for that commit, and the weekly security rebuild uses the newest
-commit with a green CI run (provenance, SBOMs, Trivy gate). Version-tag
-images are built when the release tag is pushed.
+direct Go dependencies and the e-invoice validator are current;
+Dependabot opens the update pull requests. The multi-arch `main` image is
+published only after CI has passed for that commit, and the weekly
+security rebuild uses the newest commit with a green CI run (provenance,
+SBOMs, Trivy gate). Version-tag images are built when the release tag is
+pushed.
+
+**E-invoice conformance.** The unit tests check the generator against
+its own idea of the standard, so CI also validates the real output:
+`scripts/validate-einvoices.sh` issues the fixture documents of
+`testdata/einvoice/` (German and English, standard-rated, reverse charge
+and VAT-exempt, dated items, date ranges, notes, an offer turned into an
+invoice, a credit line, a sub-cent price) with both renderers, and lets
+the [Mustang](https://www.mustangproject.org/) validator check each PDF —
+Factur-X BASIC / EN 16931 schema and schematron, and PDF/A-3B through
+veraPDF — and the XML of a preview. It needs Java 11+ and downloads the
+pinned validator once (checked against a SHA-256). Run it locally the
+same way: `scripts/validate-einvoices.sh`. Warnings and the XRechnung
+notices do not fail it; the one known warning is PEPPOL-EN16931-R008 for
+the empty delivery element of an invoice whose items all carry a date.
 
 ## License
 
