@@ -1,0 +1,28 @@
+name: Dependency freshness
+
+# An upstream release is a maintenance reminder, not a reason to turn
+# `main` red (or, once the image is gated on CI, to hold back the image).
+# Dependabot already opens the update pull requests; this scheduled run
+# keeps the reminder visible without blocking anything.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  fresh:
+    name: Direct dependencies are current
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Fail if a direct dependency is outdated
+        run: bash scripts/check-deps-fresh.sh

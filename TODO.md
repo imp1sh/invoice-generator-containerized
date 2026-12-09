@@ -10,7 +10,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 
 | ID | Sev | Item |
 |---|---|---|
-| A3 | High | Image is built without waiting for CI |
 | S1 | High | NFS exports are ULA-wide; bank details/ledger can be tampered with |
 | A8 | Med | E-invoice conformance is claimed, not validated |
 | B10 | Med | Language codes are normalized in some places only |
@@ -25,7 +24,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | B15 | Low | XML silently defaults a missing country to `DE` |
 | B16 | Low | Non-ASCII attachment filename encoding |
 | B17 | Low | Dead code (`internal/config/archive.go`) |
-| A10 | Low | Dependency-freshness gate turns `main` red on unrelated releases |
 | N1–N7 | — | Found during the rework, see below |
 
 ## a) Bugs
@@ -56,14 +54,14 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 |---|---|---|---|
 | A1 | High | The ledger was reconstructed on every run from a mutable directory, with no reservation, lock or append-only record. | ✅ `internal/ledger`: claims with `link(2)`, a POSIX/NFSv4 run lock, strict loading, per-kind sequences |
 | A2 | High | Issuing had no state machine; delivery state was not stored and partial failures were never retried. | ✅ claim → `.issued` → `.delivered`/`.resent`/`.void`, resumed by `run` |
-| A3 | High | The image was built in parallel with CI (and the weekly rebuild re-pushed `latest`), so production could run a commit whose CI was red. | ☐ Trigger the image build from CI success (`workflow_run`) or merge image.yml into ci.yml; deploy by digest. This happened again on 2026-12-09: the image was built while the freshness gate was red |
+| A3 | High | The image was built in parallel with CI (and the weekly rebuild re-pushed `latest`), so production could run a commit whose CI was red. | ✅ `image.yml` runs on CI completion and publishes only for a successful `push` run on `main`; the weekly rebuild resolves the newest commit with a green CI run. Version-tag images are still built on the tag push (release tags are cut from green `main`). Deploy-by-digest remains S7 |
 | A4 | Med | Issuing and reproducing shared one command, distinguished by a config field. | ✅ `issue` vs `preview`; issued documents are never re-rendered |
 | A5 | Med | "Byte-for-byte reproducible" was overclaimed. | ✅ The issued PDF is the artifact and its SHA-256 is recorded; snapshots are records, not sources |
 | A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ◐ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. ☐ Command handlers still call `os.Exit`; make them return errors |
 | A7 | Med | Which config values apply was spread across layering, overrides and global state. | ◐ `buildDocument` is the single resolve step. ☐ `ApplyLanguageOverrides` is still separate and `format.currency_symbol` is global (B10, B12) |
 | A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ☐ Add a CI check with Mustang or veraPDF over fixture invoices. The new BG-14/BG-26/BT-22 output has only unit tests, no external schema/schematron validation |
 | A9 | Med | Model gaps: backdated catch-ups, no service period, one VAT rate, no credit notes. | ◐ Catch-ups are dated on the issue day; items carry their date of service (BG-26/BG-14, `schedule.arrears`). ☐ Credit notes/cancellations; several VAT rates per document |
-| A10 | Low | The dependency-freshness gate turns `main` red on unrelated upstream releases (twice this week). | ☐ Move `scripts/check-deps-fresh.sh` to a scheduled workflow; Dependabot already opens the PRs. (Bumped chromedp/cdproto on 2026-12-09 to get `main` green again) |
+| A10 | Low | The dependency-freshness gate turns `main` red on unrelated upstream releases (twice this week). | ✅ `scripts/check-deps-fresh.sh` moved out of `ci.yml` into the scheduled `deps.yml`; Dependabot still opens the PRs |
 
 ## c) Security issues
 
@@ -95,8 +93,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 The review's probes were ad-hoc; the fixed findings now have permanent
 tests (`go test ./...`, `go test -race ./...`). For the open ones:
 
-- A3/A10: check the workflow graph (`.github/workflows/image.yml` has no
-  dependency on `ci.yml`; `ci.yml` runs the freshness gate on every push).
 - B10: a definition with `language: en_US` — the PDF is English,
   `language_overrides.en` is missed, `mail/en_US.tmpl` is not found.
 - B12: two documents in one `run` with different `format.currency_symbol`.

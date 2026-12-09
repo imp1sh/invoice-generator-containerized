@@ -151,19 +151,3 @@ jobs:
         with:
           version: v2.20.3
           args: release --snapshot --clean
-
-  dependency-freshness:
-    name: Dependency freshness
-    # Upstream releases must not block a tag: the commit was checked on main.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-      - name: Fail if a direct dependency is outdated
-        run: bash scripts/check-deps-fresh.sh

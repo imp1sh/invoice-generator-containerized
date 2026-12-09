@@ -3,16 +3,16 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      # Daily, because CI's dependency-freshness gate fails as soon as a
-      # direct dependency has a newer release.
+      # Daily, so the weekly dependency-freshness check rarely has to
+      # report an outdated direct dependency.
       interval: "daily"
     open-pull-requests-limit: 10
     commit-message:
       prefix: "deps"
     groups:
-      # One pull request for every module: the freshness gate checks all
-      # direct dependencies, so a pull request that bumps only one of
-      # several outdated modules could never pass.
+      # One pull request for every module, so a single merge brings all
+      # direct dependencies up to date and the scheduled freshness check
+      # goes green again.
       go-modules:
         patterns: ["*"]
 

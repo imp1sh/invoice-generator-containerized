@@ -1,15 +1,21 @@
 name: Image
 
 on:
-  push:
+  # Publish only after CI has passed for the commit. A plain push trigger
+  # used to build in parallel with the test suite, so production could run
+  # a commit whose CI was red (TODO A3).
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    tags:
-      - "v*.*.*"
   pull_request:
     branches: [main]
+  push:
+    tags:
+      - "v*.*.*"
   schedule:
     # Rebuild weekly with fresh Alpine/Chromium security updates, even
-    # without code changes.
+    # without code changes. Builds the last commit whose CI passed.
     - cron: "23 4 * * 3"
   workflow_dispatch: {}
 
@@ -30,14 +36,42 @@ env:
 jobs:
   build:
     name: Build, push & scan
+    # workflow_run also fires for failed and cancelled CI runs. A pull
+    # request from a fork whose branch happens to be called "main" must
+    # not be able to publish an image with this job's packages token.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read # find the last commit with a green CI run (schedule)
       packages: write # push the image to GHCR
     steps:
+      # The weekly rebuild must not promote an untested main tip either:
+      # build the newest commit whose CI run succeeded.
+      - name: Last commit that passed CI
+        id: green
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha')
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # workflow_run starts on the default branch tip; build the commit
+          # whose CI run just finished instead. Scheduled runs use the last
+          # green commit resolved above.
+          ref: ${{ steps.green.outputs.sha || github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       # Multi-arch: linux/amd64 plus linux/arm64 for Graviton/Raspberry
@@ -55,6 +89,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The image version string for `invoice version`: the tag on tag
+      # builds, the short commit SHA otherwise. Also feeds the sha tag and
+      # the revision label: in a workflow_run, `github.sha` and friends
+      # point at the default branch tip, not at the commit checked out.
+      - name: Version
+        id: ver
+        run: |
+          full="$(git rev-parse HEAD)"
+          short="$(git rev-parse --short HEAD)"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=sha-$short" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -65,20 +116,9 @@ jobs:
             type=schedule,pattern=weekly
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=sha,format=short
-
-      # The image version string for `invoice version`: the tag on
-      # tag builds, the short commit SHA otherwise.
-      - name: Version
-        id: ver
-        run: |
-          short="$(git rev-parse --short HEAD)"
-          echo "short=$short" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=sha-$short" >> "$GITHUB_OUTPUT"
-          fi
+            type=raw,value=sha-${{ steps.ver.outputs.short }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.ver.outputs.full }}
 
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

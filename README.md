@@ -11,9 +11,9 @@ customers and products are referenced, not duplicated, every number is
 assigned by the tool and recorded in an append-only ledger, and
 recurring invoices run on a Kubernetes CronJob.
 
-- **Container image**, built automatically on every push to `main`:
-  `ghcr.io/imp1sh/invoice-generator-containerized` (linux/amd64 +
-  linux/arm64)
+- **Container image**, published automatically once CI passes for a
+  push to `main`: `ghcr.io/imp1sh/invoice-generator-containerized`
+  (linux/amd64 + linux/arm64)
 - **Reference-based definitions**: `customer: acme` and `product: hosting`
   resolve against the customers and products volumes — the reference
   key is the **file name** of the customer/product file
@@ -758,8 +758,9 @@ the latest build at the next job.
 
 ## Container operations reference
 
-The image is rebuilt on every push to `main` and weekly
-([.github/workflows/image.yml](.github/workflows/image.yml)) and
+The image is published after CI passes for a push to `main` and rebuilt
+weekly from the last commit with a green CI run
+([.github/workflows/image.yml](.github/workflows/image.yml)), and
 published to GHCR with provenance attestations, SBOMs and a Trivy gate
 (fails on fixed CRITICAL findings).
 
@@ -894,10 +895,14 @@ for the full policy. In short:
 
 Every push and pull request runs: `gofmt`, `go vet`, `go mod tidy`/`verify`
 checks, `golangci-lint`, `actionlint` + `shellcheck`, the full test suite
-with the race detector (two Go releases), a GoReleaser snapshot build, a
-dependency-freshness gate, CodeQL, gitleaks and `govulncheck`. Pushes to
-`main` and the weekly schedule build the multi-arch container image and
-push it to GHCR (provenance, SBOMs, Trivy gate).
+with the race detector (two Go releases), a GoReleaser snapshot build,
+CodeQL, gitleaks and `govulncheck`. A scheduled workflow
+([.github/workflows/deps.yml](.github/workflows/deps.yml)) checks that
+direct Go dependencies are current; Dependabot opens the update pull
+requests. The multi-arch `main` image is published only after CI has
+passed for that commit, and the weekly security rebuild uses the newest
+commit with a green CI run (provenance, SBOMs, Trivy gate). Version-tag
+images are built when the release tag is pushed.
 
 ## License
 
