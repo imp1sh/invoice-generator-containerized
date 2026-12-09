@@ -1,0 +1,118 @@
+# TODO — findings from the 2026-12-08 review
+
+Open work from the code review of `e92c57c`, updated after the issuing
+rework (`docs/design/issuing.md`, commits `f067324` … `f167e1b`).
+Severity is the review's.
+
+Legend: ✅ fixed · ◐ partly fixed · ☐ open
+
+## Open at a glance
+
+| ID | Sev | Item |
+|---|---|---|
+| A3 | High | Image is built without waiting for CI |
+| S1 | High | NFS exports are ULA-wide; bank details/ledger can be tampered with |
+| A8 | Med | E-invoice conformance is claimed, not validated |
+| B10 | Med | Language codes are normalized in some places only |
+| A6 | Med | CLI handlers still exit the process; commands are not composable |
+| A7 | Med | Text/format resolution still split (B12 is its symptom) |
+| A9 | Med | Credit notes, multiple VAT rates |
+| S4 | Low | Chrome runs without its sandbox with full network access |
+| S7 | Low | Mutable `:latest`, provenance not verified |
+| S8 | Low | Customer files skip the 5 MiB size limit |
+| B12 | Low | `format.currency_symbol` leaks between documents |
+| B13 | Low | TOML `mail` handling |
+| B15 | Low | XML silently defaults a missing country to `DE` |
+| B16 | Low | Non-ASCII attachment filename encoding |
+| B17 | Low | Dead code (`internal/config/archive.go`) |
+| A10 | Low | Dependency-freshness gate turns `main` red on unrelated releases |
+| N1–N7 | — | Found during the rework, see below |
+
+## a) Bugs
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| B1 | High | A failed delivery returned before the number was archived, so the next definition reused the number and overwrote the PDF. | ✅ The number is claimed *before* rendering; `.issued` and `.delivered` are separate records. A failed delivery leaves the document issued and every `run` retries it. `TestCLIIssueMailsInvoice`, `TestCLIDeliveryFailureIsRetriedByRun` |
+| B2 | High | `schedule.start` in a later period never reached the current period: the loop ran forever, blocking every later definition. | ✅ `DuePeriods` stops at the current period and has a hard bound; `TestCLIRecurringFutureStart` |
+| B3 | High | Quotes inherited `zugferd: true` and carried an e-invoice declaring a commercial invoice. | ✅ Offers never carry an e-invoice; the company default does not apply and `zugferd: true` on an offer is an error. `TestCLIOfferRejectsZugferd` |
+| B4 | High | A failed snapshot write was only a warning; the mail went out and the next run reissued the number. | ✅ Snapshot and sidecar writes are errors; `.issued` is only written after the files are complete (`renderDocument`, `issuedRecord`) |
+| B5 | High | `ScanArchive` skipped unreadable snapshots, so their numbers counted as free. | ✅ The ledger loads strictly: an unreadable record stops the command (`TestLoadIsStrict`) |
+| B6 | Med | One invalid definition stopped the whole `run-due` batch (`os.Exit` inside validation). | ✅ `validateDocument` collects every error; `run` and `issue --pending` report a definition and continue |
+| B7 | Med | Re-rendering a snapshot wrote into the archive (overwrote the PDF or added a second entry with the same number). | ✅ Issued documents are immutable and never re-rendered; `preview` writes to `out/preview/` only |
+| B8 | Med | Explicit `price: 0`/`quantity: 0` counted as unset and took the catalogue values. | ✅ `priceSet`/`quantitySet`; `TestResolveExplicitZeroAndProductRef` |
+| B9 | Med | The issue date was not required; an undated invoice was generated and mailed. | ✅ The issue date is assigned when the number is claimed; definitions reject `invoice.number`/`invoice.date` |
+| B10 | Med | `language_overrides` was applied before `-lang`; `EN`/`en-US` was normalized for the PDF but not for overrides or the mail template. | ◐ `-lang` is gone. Still open: normalize the language code once (e.g. `locale.Normalize`) before overrides and the mail template path. `ApplyLanguageOverrides` and `mailLanguage` use the raw value; `locale.Get` normalizes |
+| B11 | Med | Quotes shared the invoice number sequence. | ✅ One sequence per kind (`inv`/`off`), and every claim counts |
+| B12 | Low | `format.currency_symbol` is stored in a process-global map and leaks into later documents; `send` never applies it. | ☐ Pass the symbol through `locale` per document instead of `RegisterCurrencySymbol` (`locale.go`, `render.go`, `pdfgen.go`) |
+| B13 | Low | TOML `mail = true` is rejected; `[mail] cc = […]` sends nothing but is recorded as a delivery request. | ☐ Add `UnmarshalTOML` for `MailRequest`, or reject `mail` in TOML with a clear error |
+| B14 | Low | `run-due -o x.pdf` made every invoice overwrite one file. | ✅ `issue`/`run` accept no output path; names are derived from the number |
+| B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ☐ Make a missing country a configuration error (or omit the address consistently) in `zugferd.go` |
+| B16 | Low | Non-ASCII attachment names are RFC-2047 encoded inside a quoted parameter; HELO was `localhost`. | ◐ HELO uses the sender's domain (`heloName`). ☐ Attachment names: RFC 2231 `filename*=UTF-8''…` |
+| B17 | Low | Docs had drifted; `NumberYear` was dead code. | ◐ Docs rewritten. ☐ `internal/config/archive.go` is now entirely unused (see N1) |
+
+## b) Architectural flaws
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| A1 | High | The ledger was reconstructed on every run from a mutable directory, with no reservation, lock or append-only record. | ✅ `internal/ledger`: claims with `link(2)`, a POSIX/NFSv4 run lock, strict loading, per-kind sequences |
+| A2 | High | Issuing had no state machine; delivery state was not stored and partial failures were never retried. | ✅ claim → `.issued` → `.delivered`/`.resent`/`.void`, resumed by `run` |
+| A3 | High | The image was built in parallel with CI (and the weekly rebuild re-pushed `latest`), so production could run a commit whose CI was red. | ☐ Trigger the image build from CI success (`workflow_run`) or merge image.yml into ci.yml; deploy by digest. This happened again on 2026-12-09: the image was built while the freshness gate was red |
+| A4 | Med | Issuing and reproducing shared one command, distinguished by a config field. | ✅ `issue` vs `preview`; issued documents are never re-rendered |
+| A5 | Med | "Byte-for-byte reproducible" was overclaimed. | ✅ The issued PDF is the artifact and its SHA-256 is recorded; snapshots are records, not sources |
+| A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ◐ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. ☐ Command handlers still call `os.Exit`; make them return errors |
+| A7 | Med | Which config values apply was spread across layering, overrides and global state. | ◐ `buildDocument` is the single resolve step. ☐ `ApplyLanguageOverrides` is still separate and `format.currency_symbol` is global (B10, B12) |
+| A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ☐ Add a CI check with Mustang or veraPDF over fixture invoices. The new BG-14/BG-26/BT-22 output has only unit tests, no external schema/schematron validation |
+| A9 | Med | Model gaps: backdated catch-ups, no service period, one VAT rate, no credit notes. | ◐ Catch-ups are dated on the issue day; items carry their date of service (BG-26/BG-14, `schedule.arrears`). ☐ Credit notes/cancellations; several VAT rates per document |
+| A10 | Low | The dependency-freshness gate turns `main` red on unrelated upstream releases (twice this week). | ☐ Move `scripts/check-deps-fresh.sh` to a scheduled workflow; Dependabot already opens the PRs. (Bumped chromedp/cdproto on 2026-12-09 to get `main` green again) |
+
+## c) Security issues
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| S1 | High | The `out` and `company` shares are exported to the whole home ULA, writable via AUTH_SYS as uid 2048: any host can change the IBAN on every invoice or tamper with the ledger. Bank-detail changes are never checked. | ☐ Restrict the exports to the three node addresses plus the admin host. Add a check that refuses or alerts when `company.bank` differs from the last issued snapshot |
+| S2 | Med | `encryption: starttls` was not enforced; `net/smtp` used STARTTLS only if offered. | ✅ The relay must offer STARTTLS; `TestSendInsistsOnSTARTTLS` |
+| S3 | Med | SMTP connect and I/O had no timeouts. | ✅ 30 s dial, 2 min session; `TestSendTimesOut` |
+| S4 | Low | Chrome runs with `--no-sandbox` and full network access; SECURITY.md said otherwise. | ◐ SECURITY.md corrected. ☐ Restrict egress: a NetworkPolicy allowing only SMTP and Paperless, and/or Chrome's proxy settings |
+| S5 | Low | The mail template path was built from an unchecked language value (`../../x`). | ✅ `languagePattern` before the path; `TestCLIMailLanguageNeverBecomesAPath` |
+| S6 | Low | Delivery log lines printed customer, cc and bcc addresses into VictoriaLogs. | ◐ Logs show counts only. ☐ The ledger keeps recipients and Message-IDs forever: decide a retention/redaction policy (N4) |
+| S7 | Low | Mutable `latest`, provenance never verified, base images not pinned by digest. | ☐ Deploy by digest (Flux image automation), verify attestations, pin base images |
+| S8 | Low | Customer files skipped the 5 MiB limit promised by SECURITY.md. | ☐ `loadCustomerFile` in `internal/config/refs.go` reads without the size check that `loadConfigFile` does |
+
+## Found during the rework
+
+| ID | Item |
+|---|---|
+| N1 | `internal/config/archive.go` (and its test) is dead code since the ledger replaced it; delete it (B17) |
+| N2 | Mail delivery is at-least-once: if the relay accepts the message but writing `.delivered` fails, the next run mails it again. This cannot be exactly-once over SMTP; document it, and consider a `sending` marker plus an operator review path |
+| N3 | `issue --pending` can mail many documents at once. Consider a confirmation threshold, or requiring `--dry-run` first in the docs (already recommended there) |
+| N4 | The ledger stores recipient addresses and Message-IDs. Define retention (e.g. keep the Message-ID, drop addresses after a while) and make `ledger` not print them |
+| N5 | The recurring test definition `demmer-jochen-test-recurring` (`every: day`, `mail: true`) bills and mails daily until `schedule.end` is set and approved |
+| N6 | Offer conversion matches offered prices by `product_ref`, falling back to description. A product renamed after the offer falls back to the catalogue price; consider matching only by ref and warning when there is none |
+| N7 | Preview writes a `_factur-x.xml` sidecar next to the PDF, but the XML is not embedded; a preview can therefore not be validated as a hybrid document — validate the sidecar with Mustang/veraPDF in the A8 gate |
+
+## Reproducing
+
+The review's probes were ad-hoc; the fixed findings now have permanent
+tests (`go test ./...`, `go test -race ./...`). For the open ones:
+
+- A3/A10: check the workflow graph (`.github/workflows/image.yml` has no
+  dependency on `ci.yml`; `ci.yml` runs the freshness gate on every push).
+- B10: a definition with `language: en_US` — the PDF is English,
+  `language_overrides.en` is missed, `mail/en_US.tmpl` is not found.
+- B12: two documents in one `run` with different `format.currency_symbol`.
+- B13: a TOML definition with `mail = true`; and `[mail] cc = […]`
+  alone (recorded as `deliver: true`, nothing sent).
+- B15: an e-invoice with an empty `company.country`/`customer.country`
+  shows `DE` in the XML only.
+- B16: a mail attachment name with non-ASCII characters.
+- S8: a customer file larger than 5 MiB is read without complaint.
+
+## Where things are
+
+- Design and semantics: `docs/design/issuing.md`
+- Ledger: `internal/ledger/`
+- Issue steps and commands: `cmd/invoice/issue.go`, `run.go`,
+  `ledgercmd.go`
+- Cluster side: `k8s/invoice.sh`, `k8s/README.md`
+- Deployment (out volume, migration): the cluster repo's
+  `bases/invoice-generator/README.md`
