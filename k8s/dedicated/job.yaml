@@ -1,20 +1,17 @@
-# One-shot generation: render a specific invoice definition (or a
-# resolved snapshot from the out volume) once, e.g. for a manual or
-# corrected invoice.
+# One-shot dry run of the daily run: what would be billed, resumed and
+# retried, without writing anything.
 #
 #   kubectl apply -f job.yaml
-#   kubectl logs -f job.batch/invoice-generate
+#   kubectl logs -f job.batch/invoice-run-dry
 #
-# For a different invoice change args, e.g.
-#   ["generate", "/data/invoices/2026-03-acme.yaml"]
-# or run the due engine on demand:
-#   ["run-due"]
-# or dry-run it first:
-#   ["run-due", "--dry-run"]
+# Other commands are easier as a Job built from the CronJob, which keeps
+# image, volumes and environment identical (k8s/README.md):
+#   kubectl create job invoice-issue-1 --from=cronjob/invoice-run --dry-run=client -o json \
+#     | jq '.spec.template.spec.containers[0].args = ["issue", "acme-relaunch"]' | kubectl create -f -
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: invoice-generate
+  name: invoice-run-dry
   labels:
     app.kubernetes.io/name: invoice-generator
     app.kubernetes.io/component: one-shot
@@ -36,7 +33,7 @@ spec:
         - name: invoice
           image: ghcr.io/imp1sh/invoice-generator-containerized:latest
           imagePullPolicy: Always
-          args: ["run-due", "--dry-run"]
+          args: ["run", "--dry-run"]
           env:
             - name: INVOICE_COMPANY
               value: /data/company/company.yaml

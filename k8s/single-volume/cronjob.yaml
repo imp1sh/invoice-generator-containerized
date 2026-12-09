@@ -1,24 +1,23 @@
-# The recurring-invoice engine: one CronJob, daily. Every invoice
-# definition in /data/invoices with a `schedule:` block is generated
-# when its period is due; definitions without a schedule are ignored.
-# Reruns and retries are idempotent — a period with a snapshot in
-# /data/out is never invoiced twice.
+# The daily run: one CronJob runs `invoice run`. It bills the due
+# periods of every recurring definition in /data/invoices that was
+# approved with `invoice issue`, finishes interrupted issues and retries
+# failed deliveries. The ledger in /data/out/lists/ makes reruns and
+# retries safe.
 #
 # Schedule: daily at 06:00 local to the node / TZ set in the image.
-# A missed day catches up on the next run: all periods whose scheduled
-# day has passed and that have no snapshot yet are generated, oldest
-# first, dated on their scheduled day.
+# A missed day catches up on the next run: every due period that was
+# not billed yet is billed, oldest first, dated on the day it is issued.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: invoice-run-due
+  name: invoice-run
 spec:
   schedule: "0 6 * * *"
-  # Do not start overlapping runs; the job is idempotent anyway, but
-  # a long-running day should not double up with the next one.
+  # Do not start overlapping runs. A manual Job may still overlap; the
+  # ledger lock makes that safe.
   concurrencyPolicy: Forbid
-  # Keep the last few jobs for troubleshooting; they carry the
-  # generated-invoice logs.
+  # Keep the last few jobs for troubleshooting; they carry the run
+  # logs.
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   jobTemplate:
@@ -41,7 +40,7 @@ spec:
             - name: invoice
               image: ghcr.io/imp1sh/invoice-generator-containerized:latest
               imagePullPolicy: Always
-              args: ["run-due"]
+              args: ["run"]
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

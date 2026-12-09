@@ -1,8 +1,8 @@
 # Design: issuing documents — numbers, ledger, offers
 
-Status: in progress on the `issuing` branch. Implemented: the ledger,
-the commands, offers and recurring approvals. Open: the offer price
-lock and differences report (§8), item dates (§10).
+Status: implemented on the `issuing` branch (2026-12-09). The README
+describes the result for users; this document records why it works the
+way it does.
 
 It replaces how the tool issues documents today: the snapshot scan in
 `internal/config/archive.go`, hand-written numbers in definitions,
@@ -447,9 +447,6 @@ the switch:
   IBAN differs from the last issued document).
 - An HTTP API: the Job is the interface (§13).
 - Recording and retrying Paperless uploads.
-- The SMTP fixes from the review (enforced STARTTLS, timeouts). The
-  timeouts are a prerequisite, because `run` holds the lock while it
-  delivers.
 
 ## 16. Tests
 

@@ -1,15 +1,14 @@
-# One-shot generation: render a specific invoice definition (or a
-# resolved snapshot) once, e.g. for a manual or corrected invoice.
+# One-shot command, by default a dry run of the daily run.
 #
-#   kubectl apply -f k8s/job.yaml
-#   kubectl logs -f job.batch/invoice-generate
+#   kubectl apply -f k8s/single-volume/job.yaml
+#   kubectl logs -f job.batch/invoice-run-dry
 #
-# For a different invoice, change args or use `kubectl create job
-# --from=cronjob/invoice-run-due` to run the daily engine on demand.
+# Change args for another command, or build a Job from the CronJob:
+# `kubectl create job --from=cronjob/invoice-run` (see k8s/README.md).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: invoice-generate
+  name: invoice-run-dry
 spec:
   backoffLimit: 1
   # Remove the finished job automatically; check the logs before it
@@ -30,11 +29,11 @@ spec:
         - name: invoice
           image: ghcr.io/imp1sh/invoice-generator-containerized:latest
           imagePullPolicy: Always
-          # Change to any definition in /data/invoices, e.g.
-          #   ["generate", "/data/invoices/2026-03-acme.yaml"]
-          # or run the due-engine on demand:
-          #   ["run-due", "--dry-run"]
-          args: ["run-due", "--dry-run"]
+          # Other commands, e.g.
+          #   ["preview", "acme-relaunch"]
+          #   ["issue", "acme-relaunch"]
+          #   ["send", "inv-2026-031"]
+          args: ["run", "--dry-run"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

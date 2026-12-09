@@ -1,8 +1,12 @@
-# The recurring-invoice engine: one CronJob, daily. Every invoice
-# definition in the invoices volume with a `schedule:` block is
-# generated when its period is due; definitions without a schedule are
-# ignored. Reruns and retries are idempotent — a period with a snapshot
-# in the out volume is never invoiced twice.
+# The daily run: one CronJob runs `invoice run`. It bills the due
+# periods of every recurring definition that was approved with
+# `invoice issue`, finishes interrupted issues and retries failed
+# deliveries; it never issues anything new on its own. The ledger in the
+# out volume (lists/) makes reruns and retries safe — a period is never
+# billed twice, a number never reused.
+#
+# Manual commands run as one-off Jobs built from this CronJob (see
+# k8s/README.md): kubectl create job --from=cronjob/invoice-run ...
 #
 # Setup order:
 #   1. kubectl apply -f volumes.yaml        # five data volumes
@@ -14,17 +18,17 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: invoice-run-due
+  name: invoice-run
   labels:
     app.kubernetes.io/name: invoice-generator
-    app.kubernetes.io/component: run-due
+    app.kubernetes.io/component: run
 spec:
   schedule: "0 6 * * *"
-  # Do not start overlapping runs; the job is idempotent anyway, but a
-  # long-running day should not double up with the next one.
+  # Do not start overlapping runs. A manual Job may still overlap; the
+  # ledger lock makes that safe.
   concurrencyPolicy: Forbid
-  # Keep the last few jobs for troubleshooting; they carry the
-  # generated-invoice logs.
+  # Keep the last few jobs for troubleshooting; they carry the run
+  # logs.
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   jobTemplate:
@@ -46,7 +50,7 @@ spec:
             - name: invoice
               image: ghcr.io/imp1sh/invoice-generator-containerized:latest
               imagePullPolicy: Always
-              args: ["run-due"]
+              args: ["run"]
               env:
                 # Explicit paths, so a missing volume is a loud error
                 # instead of silently generating from the wrong data.

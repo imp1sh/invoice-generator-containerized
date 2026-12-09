@@ -36,13 +36,32 @@ kubectl cp invoices "$POD:/data/"
 kubectl exec -it "$POD" -- ls -R /data                     # verify
 kubectl delete job invoice-populate
 
-# 4. The daily recurring-invoice engine
+# 4. The daily run
 kubectl apply -f dedicated/cronjob.yaml
 
-# One-shot generation (change args for a specific definition)
+# A dry run of the daily run
 kubectl apply -f dedicated/job.yaml
-kubectl logs -f job.batch/invoice-generate
+kubectl logs -f job.batch/invoice-run-dry
 ```
+
+## Manual commands
+
+`invoice issue`, `preview`, `send`, `void` and `ledger` run as one-off
+Jobs built from the CronJob, so image, volumes, environment and
+security settings stay identical. `kubectl create job --from` takes no
+arguments, so render the Job, set the arguments and create it:
+
+```bash
+JOB="invoice-issue-$(date +%s)"
+kubectl create job "$JOB" --from=cronjob/invoice-run --dry-run=client -o json \
+  | jq --arg d acme-relaunch \
+      '.spec.template.spec.containers[0].args = ["issue", $d] | .spec.backoffLimit = 0' \
+  | kubectl create -f -
+kubectl logs -f --pod-running-timeout=2m "job/$JOB"
+```
+
+`backoffLimit: 0` shows a failed command instead of retrying it. Such a
+Job may overlap the daily run; the ledger lock makes that safe.
 
 ## Reference keys: how customers and products are referenced
 
@@ -69,10 +88,10 @@ Rules:
   for reference ..."), while already generated invoices remain valid:
   their resolved snapshots pin the referenced data.
 
-The same key scheme applies to the recurring definitions in
-`/data/invoices/`: a definition's identity for the schedule is its file
-name (or an explicit `schedule.id` — set one before renaming a
-recurring definition, or every past period would be re-invoiced).
+The same key scheme applies to the definitions in `/data/invoices/`:
+a definition's identity in the ledger is its file name, or `id:` when
+it is set — set one before renaming a definition that was already
+issued.
 
 ## Mounts and environment variables
 
@@ -90,7 +109,7 @@ generated.
 | `/data/customers` | one customer YAML per file (key = file name) | populate pod only (read-only in the generator) |
 | `/data/products` | one product YAML per file (key = file name) | populate pod only |
 | `/data/invoices` | invoice definitions, incl. recurring schedules | populate pod only |
-| `/data/out` | generated PDFs + resolved snapshots (the archive) | the generator |
+| `/data/out` | issued PDFs, snapshots and the ledger (`lists/`) | the generator |
 | `/tmp` | Chrome profile, font caches, staging files (emptyDir) | the generator |
 
 The SMTP relay password is not a mount but an environment variable:
@@ -99,6 +118,7 @@ Secret (`optional: true`) — it overrides `smtp.password` from
 `company.yaml`, so the credential never has to live in a file. Without
 the Secret, the password in `company.yaml` applies.
 
-The resolved snapshots in `/data/out` are the archive that makes
-recurring invoices idempotent and carries the `YYYY-NNN` numbering — do
-not delete them.
+`/data/out` holds the ledger (`lists/`) next to the PDFs: every number,
+what was issued with which hashes, and what was delivered. Back it up
+and never edit it. On NFS, mount it `hard` and without local locking:
+the ledger lock must be held by the server.

@@ -14,7 +14,7 @@
 #   products   one product file per product; same key scheme:
 #              "product: hosting" loads /data/products/hosting.yaml
 #   invoices   invoice definitions, including recurring schedules
-#   out        generated PDFs + resolved snapshots (the archive)
+#   out        issued PDFs, snapshots and the ledger (lists/) — back it up
 #
 # Fresh named volumes are initialized from the image's /data
 # subdirectories and are writable by the container user (uid 1000) out
@@ -68,15 +68,15 @@ services:
     <<: *invoice
     command: ["help"]
 
-  # Poor-man's CronJob: runs the due engine every 24h starting now.
+  # Poor-man's CronJob: runs `invoice run` every 24h starting now.
   # Prefer the Kubernetes CronJob (k8s/dedicated/cronjob.yaml) or a
-  # host crontab for a fixed schedule and catch-up semantics:
-  #   0 6 * * * docker compose -f container-compose.yaml run --rm invoice run-due
+  # host crontab for a fixed schedule:
+  #   0 6 * * * docker compose -f container-compose.yaml run --rm invoice run
   # Note: in compose, `entrypoint` replaces the image entrypoint — the
   # loop must be the entrypoint, not the command.
   invoice-daily:
     <<: *invoice
-    entrypoint: ["sh", "-c", "while :; do invoice run-due; echo '--- run finished, sleeping 24h ---'; sleep 86400; done"]
+    entrypoint: ["sh", "-c", "while :; do invoice run; echo '--- run finished, sleeping 24h ---'; sleep 86400; done"]
 
 volumes:
   customers:

@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # Runtime stage: Alpine + Chromium for the HTML renderer, Liberation
 # fonts for the built-in fallback, ca-certificates for Paperless uploads
-# and tzdata so the daily run-due CronJob fires in the right timezone.
+# and tzdata so the daily run dates its invoices in the right timezone.
 FROM alpine:3.22
 RUN apk add --no-cache \
         chromium \

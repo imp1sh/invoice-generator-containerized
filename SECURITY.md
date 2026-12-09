@@ -44,11 +44,13 @@ therefore:
   user-configured URL, carrying a user-configured API key and the
   generated PDF
 - The opt-in email delivery: an outbound SMTP connection to the relay
-  configured in company.yaml (`smtp:`), carrying the invoice PDF to the
-  customer's address and the carbon copies named in the invoice
-  definition. Credentials from the smtp: block are only ever sent over
-  TLS or to localhost; the relay configuration never lands in an
-  invoice definition or a resolved snapshot. The password may
+  configured in company.yaml (`smtp:`), carrying the document PDF to the
+  customer's address and the carbon copies named in the definition.
+  With `encryption: starttls` the relay must offer STARTTLS — the
+  document is never sent in the clear because the extension is missing
+  — and every session has a connect and a session timeout. Credentials
+  from the smtp: block are only ever sent over TLS or to localhost; the
+  relay configuration never lands in a definition or a snapshot. The password may
   alternatively be injected via the environment variable
   `INVOICE_SMTP_PASSWORD` (e.g. a Kubernetes `secretKeyRef`) — same
   protections, and the credential then never exists in any file.
@@ -68,12 +70,23 @@ trusted input by design — it is your own invoice data).
   (`..`, absolute paths) and resolve only inside the data directory —
   a malicious config file cannot read arbitrary files into an invoice.
 - Generated files that contain personal or financial data (PDF, HTML,
-  ZUGFeRD XML, resolved snapshots) are written with owner-only
+  ZUGFeRD XML, snapshots, ledger records) are written with owner-only
   permissions (`0600`) where the OS honors POSIX permission bits.
+- Issued documents are recorded in an append-only ledger with the
+  SHA-256 of their files. A PDF or snapshot that changed after it was
+  issued is never sent (its snapshot supplies the recipients, so a
+  changed snapshot cannot redirect a document), and
+  `invoice ledger verify` reports it. Ledger records are written once
+  and never overwritten; a record that cannot be read stops the command
+  instead of being skipped.
+- A document language only becomes part of a mail template path when
+  it looks like a language code.
 - Headless Chrome is invoked with a bounded timeout, an isolated
   temporary profile directory, and its sandbox is only relaxed when
   already running as root (a container-only, already-reduced trust
-  boundary) — never by default. The published container image runs as
+  boundary) or when the operator opts in with
+  `INVOICE_CHROME_NO_SANDBOX=1` for hosts that block unprivileged user
+  namespaces — never by default. The published container image runs as
   a dedicated non-root user, so the sandbox stays on, and is built
   without any business data: customers, products and invoice
   definitions live only on the mounted data volume.

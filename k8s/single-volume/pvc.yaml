@@ -7,7 +7,7 @@
 #   /data/customers/       one customer YAML per file
 #   /data/products/        one product YAML per file
 #   /data/invoices/        invoice definitions (incl. recurring)
-#   /data/out/             generated PDFs + resolved snapshots
+#   /data/out/             issued PDFs, snapshots and the ledger (lists/)
 #
 # Populate it once via a helper pod, rsync over kubectl cp, or by
 # mounting it on your workstation:
