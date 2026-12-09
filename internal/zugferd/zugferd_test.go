@@ -2,6 +2,7 @@ package zugferd
 
 import (
 	"encoding/xml"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -355,5 +356,47 @@ func TestGenerateCIIIncludesNotes(t *testing.T) {
 	cfg.Notes = "  "
 	if xmlBytes, _ = GenerateCII(cfg); strings.Contains(string(xmlBytes), note) {
 		t.Error("no empty note element")
+	}
+}
+
+// Each dated item carries its date of service as BG-26. When every item
+// is dated, the invoice period BG-14 spans them and the header has no
+// delivery date; otherwise the invoice date stays the delivery date
+// (BT-72) for the undated items.
+func TestGenerateCIIServiceDates(t *testing.T) {
+	flat := func(xml []byte) string { return regexp.MustCompile(`>\s+<`).ReplaceAllString(string(xml), "><") }
+	cfg := sampleConfig()
+	cfg.Items = []config.Item{
+		{Description: "Consulting", Quantity: 2, Unit: "h", Price: 85, Date: "2026-03-01"},
+		{Description: "Travel", Quantity: 1, Price: 20},
+	}
+	xmlBytes, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := flat(xmlBytes)
+	line := `</ram:ApplicableTradeTax><ram:BillingSpecifiedPeriod><ram:StartDateTime><udt:DateTimeString format="102">20260301</udt:DateTimeString></ram:StartDateTime><ram:EndDateTime><udt:DateTimeString format="102">20260301</udt:DateTimeString></ram:EndDateTime></ram:BillingSpecifiedPeriod><ram:SpecifiedTradeSettlementLineMonetarySummation>`
+	if !strings.Contains(out, line) || strings.Count(out, "<ram:BillingSpecifiedPeriod>") != 1 {
+		t.Errorf("one line period, in schema order, expected:\n%s", out)
+	}
+	if !strings.Contains(out, "<ram:ActualDeliverySupplyChainEvent>") {
+		t.Error("an undated item keeps the invoice date as the delivery date")
+	}
+
+	cfg.Items[1].From, cfg.Items[1].To = "2026-02-01", "2026-02-28"
+	xmlBytes, err = GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = flat(xmlBytes)
+	if strings.Contains(out, "<ram:ActualDeliverySupplyChainEvent>") || !strings.Contains(out, "<ram:ApplicableHeaderTradeDelivery/>") {
+		t.Error("with every item dated, the header has no delivery date")
+	}
+	if strings.Count(out, "<ram:BillingSpecifiedPeriod>") != 3 {
+		t.Errorf("two line periods and the invoice period expected:\n%s", out)
+	}
+	header := `</ram:ApplicableTradeTax><ram:BillingSpecifiedPeriod><ram:StartDateTime><udt:DateTimeString format="102">20260201</udt:DateTimeString></ram:StartDateTime><ram:EndDateTime><udt:DateTimeString format="102">20260301</udt:DateTimeString></ram:EndDateTime></ram:BillingSpecifiedPeriod><ram:SpecifiedTradePaymentTerms>`
+	if !strings.Contains(out, header) {
+		t.Errorf("the invoice period must span 2026-02-01 to 2026-03-01 between the VAT breakdown and the payment terms:\n%s", out)
 	}
 }

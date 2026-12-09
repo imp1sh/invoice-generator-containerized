@@ -126,8 +126,23 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 	if err := applyDueDays(cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", src.Name, err)
 	}
+	if err := normalizeItemDates(cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Name, err)
+	}
 	if p.period != nil {
 		cfg.Recurring = &config.Recurring{Definition: id, Period: p.period.Key}
+		// Items without a date of their own cover the billing period.
+		first, last := cfg.Schedule.ServiceRange(*p.period)
+		for i := range cfg.Items {
+			if _, _, dated := cfg.Items[i].ServicePeriod(); dated {
+				continue
+			}
+			if first.Equal(last) {
+				cfg.Items[i].Date = first.Format("2006-01-02")
+			} else {
+				cfg.Items[i].From, cfg.Items[i].To = first.Format("2006-01-02"), last.Format("2006-01-02")
+			}
+		}
 	}
 	if err := validateDocument(cfg, docType); err != nil {
 		return nil, fmt.Errorf("%s: %w", src.Name, err)
@@ -180,6 +195,49 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 		doc.offerNumber, doc.offerItems = p.offer.Claim.Number, offer.Items
 	}
 	return doc, nil
+}
+
+// normalizeItemDates brings every item date into ISO form: a day stays
+// a day, a calendar month (YYYY-MM, which § 31 Abs. 4 UStDV accepts as
+// the time of supply) becomes its first and last day, and from/to are
+// checked as a pair. Dates may be written in the definition's language.
+func normalizeItemDates(cfg *config.Config) error {
+	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
+	day := func(s string) (time.Time, error) {
+		if t, err := time.Parse("2006-01-02", s); err == nil {
+			return t, nil
+		}
+		return loc.ParseDate(s)
+	}
+	const iso = "2006-01-02"
+	var errs []error
+	for i := range cfg.Items {
+		it := &cfg.Items[i]
+		switch {
+		case it.Date != "" && (it.From != "" || it.To != ""):
+			errs = append(errs, fmt.Errorf("items[%d]: set either date or from/to", i+1))
+		case it.Date != "":
+			if m, err := time.Parse("2006-01", it.Date); err == nil {
+				it.From, it.To, it.Date = m.Format(iso), m.AddDate(0, 1, -1).Format(iso), ""
+			} else if d, err := day(it.Date); err == nil {
+				it.Date = d.Format(iso)
+			} else {
+				errs = append(errs, fmt.Errorf("items[%d].date %q: write a day (YYYY-MM-DD) or a month (YYYY-MM)", i+1, it.Date))
+			}
+		case it.From != "" || it.To != "":
+			from, errFrom := day(it.From)
+			to, errTo := day(it.To)
+			switch {
+			case errFrom != nil || errTo != nil:
+				errs = append(errs, fmt.Errorf("items[%d]: from and to must both be dates (YYYY-MM-DD)", i+1))
+			case to.Before(from):
+				errs = append(errs, fmt.Errorf("items[%d]: to %s is before from %s", i+1, it.To, it.From))
+			default:
+				it.From, it.To = from.Format(iso), to.Format(iso)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // loadOfferSnapshot reads the snapshot of an issued offer, after

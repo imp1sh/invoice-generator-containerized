@@ -163,8 +163,12 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 		qty, price, total float64
 		unit, vCode       string
 		vRate             float64
+		// start and end are the item's date of service (BG-26), format 102.
+		start, end string
 	}
 	var lines []lineData
+	// The invoice period (BG-14) spans every item's date of service.
+	periodStart, periodEnd := "", ""
 
 	for i, it := range cfg.Items {
 		total := config.LineTotal(it)
@@ -172,7 +176,7 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 		if it.Details != "" {
 			name += " - " + strings.Join(strings.Fields(strings.TrimSpace(it.Details)), " ")
 		}
-		lines = append(lines, lineData{
+		ln := lineData{
 			id:    fmt.Sprintf("%d", i+1),
 			name:  name,
 			qty:   it.Quantity,
@@ -181,8 +185,25 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 			total: total,
 			vCode: catCode,
 			vRate: vatRate,
-		})
+		}
+		if first, last, ok := it.ServicePeriod(); ok {
+			field := fmt.Sprintf("items[%d] date", i+1)
+			if ln.start, err = convertDate(loc, field, first); err != nil {
+				return nil, err
+			}
+			if ln.end, err = convertDate(loc, field, last); err != nil {
+				return nil, err
+			}
+			if periodStart == "" || ln.start < periodStart {
+				periodStart = ln.start
+			}
+			if ln.end > periodEnd {
+				periodEnd = ln.end
+			}
+		}
+		lines = append(lines, ln)
 	}
+	allDated := config.AllItemsDated(cfg.Items)
 
 	// Same computation as both PDF renderers, so PDF and XML always agree.
 	taxBasis := config.CalcNet(cfg.Items)
@@ -252,6 +273,17 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 		w("<ram:CategoryCode>%s</ram:CategoryCode>", ln.vCode)
 		w("<ram:RateApplicablePercent>%s</ram:RateApplicablePercent>", fmtAmount(ln.vRate))
 		closeTag("ram:ApplicableTradeTax")
+		// BG-26: the item's date of service (a day has start = end).
+		if ln.start != "" {
+			open("ram:BillingSpecifiedPeriod")
+			open("ram:StartDateTime")
+			w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, ln.start)
+			closeTag("ram:StartDateTime")
+			open("ram:EndDateTime")
+			w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, ln.end)
+			closeTag("ram:EndDateTime")
+			closeTag("ram:BillingSpecifiedPeriod")
+		}
 		open("ram:SpecifiedTradeSettlementLineMonetarySummation")
 		w("<ram:LineTotalAmount>%s</ram:LineTotalAmount>", fmtAmount(ln.total))
 		closeTag("ram:SpecifiedTradeSettlementLineMonetarySummation")
@@ -338,14 +370,20 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	closeTag("ram:BuyerTradeParty")
 	closeTag("ram:ApplicableHeaderTradeAgreement")
 
-	// Delivery
-	open("ram:ApplicableHeaderTradeDelivery")
-	open("ram:ActualDeliverySupplyChainEvent")
-	open("ram:OccurrenceDateTime")
-	w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, issueDate)
-	closeTag("ram:OccurrenceDateTime")
-	closeTag("ram:ActualDeliverySupplyChainEvent")
-	closeTag("ram:ApplicableHeaderTradeDelivery")
+	// Delivery: when an item has no date of its own, its time of supply
+	// is the invoice date (BT-72). When every item is dated, the invoice
+	// period (BG-14, below) carries the time of supply instead.
+	if allDated {
+		w("<ram:ApplicableHeaderTradeDelivery/>")
+	} else {
+		open("ram:ApplicableHeaderTradeDelivery")
+		open("ram:ActualDeliverySupplyChainEvent")
+		open("ram:OccurrenceDateTime")
+		w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, issueDate)
+		closeTag("ram:OccurrenceDateTime")
+		closeTag("ram:ActualDeliverySupplyChainEvent")
+		closeTag("ram:ApplicableHeaderTradeDelivery")
+	}
 
 	// Settlement
 	open("ram:ApplicableHeaderTradeSettlement")
@@ -380,6 +418,19 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	w("<ram:CategoryCode>%s</ram:CategoryCode>", catCode)
 	w("<ram:RateApplicablePercent>%s</ram:RateApplicablePercent>", fmtAmount(vatRate))
 	closeTag("ram:ApplicableTradeTax")
+
+	// BG-14: the invoice period spanning every item's date of service, in
+	// schema order after the VAT breakdown.
+	if allDated {
+		open("ram:BillingSpecifiedPeriod")
+		open("ram:StartDateTime")
+		w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, periodStart)
+		closeTag("ram:StartDateTime")
+		open("ram:EndDateTime")
+		w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, periodEnd)
+		closeTag("ram:EndDateTime")
+		closeTag("ram:BillingSpecifiedPeriod")
+	}
 
 	// Payment terms (BT-20) and due date (BT-9). EN 16931 BR-CO-25 requires
 	// at least one of them when an amount is due.

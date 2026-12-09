@@ -184,3 +184,35 @@ func TestScheduleWeekdayForms(t *testing.T) {
 		t.Errorf("on 7 (sunday) date = %s, want 2026-03-15", got)
 	}
 }
+
+// A recurring invoice covers its period, or with arrears the period
+// before; a yearly period runs from the anniversary for one year.
+func TestScheduleServiceRange(t *testing.T) {
+	day := func(s string) time.Time {
+		d, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	cases := []struct {
+		s           Schedule
+		date        string
+		first, last string
+	}{
+		{Schedule{Every: "month"}, "2026-12-01", "2026-12-01", "2026-12-31"},
+		{Schedule{Every: "month", Arrears: true}, "2026-12-01", "2026-11-01", "2026-11-30"},
+		{Schedule{Every: "quarter", Arrears: true}, "2027-01-01", "2026-10-01", "2026-12-31"},
+		{Schedule{Every: "week"}, "2026-12-07", "2026-12-07", "2026-12-13"},
+		{Schedule{Every: "day", Arrears: true}, "2026-12-09", "2026-12-08", "2026-12-08"},
+		{Schedule{Every: "year", Start: "2025-03-15"}, "2026-03-15", "2026-03-15", "2027-03-14"},
+		{Schedule{Every: "year", Start: "2025-03-15", Arrears: true}, "2026-03-15", "2025-03-15", "2026-03-14"},
+	}
+	for _, c := range cases {
+		p := c.s.PeriodOf(day(c.date))
+		first, last := c.s.ServiceRange(p)
+		if got := first.Format("2006-01-02") + ".." + last.Format("2006-01-02"); got != c.first+".."+c.last {
+			t.Errorf("%+v at %s: %s, want %s..%s", c.s, c.date, got, c.first, c.last)
+		}
+	}
+}

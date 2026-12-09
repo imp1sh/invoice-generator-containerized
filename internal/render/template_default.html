@@ -289,7 +289,7 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
     <tbody>
     {{ range .Rows }}
         <tr>
-            <td><div class="d-title">{{ .Desc }}</div>{{ if .Det }}<div class="d-sub">{{ .Det }}</div>{{ end }}</td>
+            <td><div class="d-title">{{ .Desc }}</div>{{ if .Det }}<div class="d-sub">{{ .Det }}</div>{{ end }}{{ if .Service }}<div class="d-sub">{{ .Service }}</div>{{ end }}</td>
             <td class="r">{{ .Qty }}</td>
             <td class="r">{{ .Price }}</td>
             <td class="r amt">{{ .Amt }}</td>
@@ -311,6 +311,7 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
 </div></div>
 
 {{ if .Notice }}<div class="notice">{{ .Notice }}</div>{{ end }}
+{{ if .ServiceNote }}<div class="notice">{{ .ServiceNote }}</div>{{ end }}
 
 {{ if .Notes }}
 <div class="notes-area">

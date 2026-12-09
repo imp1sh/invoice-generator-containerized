@@ -101,6 +101,10 @@ type TplData struct {
 	// Notes
 	Notes  string
 	Notice string
+	// ServiceNote states the time of supply when an invoice has items
+	// without a date of their own ("Leistungsdatum entspricht
+	// Rechnungsdatum.").
+	ServiceNote string
 
 	// Payment
 	HasPay    bool
@@ -119,6 +123,10 @@ type TplRow struct {
 	Qty   string
 	Price string
 	Amt   string
+	// Service is the item's date of service ("Leistungsdatum:
+	// 03.12.2026" or "Leistungszeitraum: 01.12.2026 – 31.12.2026"),
+	// empty for an undated item.
+	Service string
 }
 
 // PrepareTplData converts Config into pre-formatted template data for the
@@ -202,11 +210,12 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	for _, it := range cfg.Items {
 		amt := config.LineTotal(it)
 		rows = append(rows, TplRow{
-			Desc:  it.Description,
-			Det:   it.Details,
-			Qty:   loc.FormatQuantity(it.Quantity),
-			Price: loc.FormatPrice(it.Price, curr),
-			Amt:   loc.FormatCurrency(amt, curr),
+			Desc:    it.Description,
+			Det:     it.Details,
+			Qty:     loc.FormatQuantity(it.Quantity),
+			Price:   loc.FormatPrice(it.Price, curr),
+			Amt:     loc.FormatCurrency(amt, curr),
+			Service: config.ServiceLine(it, loc),
 		})
 	}
 
@@ -280,8 +289,9 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 		TaxRate:    loc.FormatQuantity(cfg.VAT.Rate),
 		GrossTotal: loc.FormatCurrency(gross, curr),
 
-		Notes:  cfg.Notes,
-		Notice: cfg.Notice,
+		Notes:       cfg.Notes,
+		Notice:      cfg.Notice,
+		ServiceNote: config.ServiceNote(cfg, loc, docType),
 
 		HasPay:    payTerms != "" || payMethod != "" || cfg.Company.Bank.IBAN != "",
 		PayTerms:  payTerms,

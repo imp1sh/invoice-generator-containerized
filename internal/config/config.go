@@ -17,6 +17,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
 // ============================================================
@@ -437,6 +439,13 @@ type Item struct {
 	// invoice converted from an offer can bill the offered price.
 	// Written by Resolve; a definition never sets it.
 	ProductRef string `yaml:"product_ref,omitempty" toml:"product_ref"`
+	// Date is the item's date of service (time of supply): a day, or in
+	// a definition also a calendar month (YYYY-MM). From and To give a
+	// range instead. Items of a recurring invoice without their own date
+	// get the billing period.
+	Date string `yaml:"date,omitempty" toml:"date"`
+	From string `yaml:"from,omitempty" toml:"from"`
+	To   string `yaml:"to,omitempty" toml:"to"`
 
 	// priceSet and quantitySet record that the YAML item set price or
 	// quantity explicitly: price: 0 is a free item, not a missing price.
@@ -446,6 +455,56 @@ type Item struct {
 
 // HasPrice reports whether the item set its price explicitly.
 func (it Item) HasPrice() bool { return it.priceSet || it.Price != 0 }
+
+// ServicePeriod returns the item's date of service as its first and
+// last day (the same day for date:), as written; ok is false for an
+// undated item.
+func (it Item) ServicePeriod() (first, last string, ok bool) {
+	switch {
+	case it.Date != "":
+		return it.Date, it.Date, true
+	case it.From != "" && it.To != "":
+		return it.From, it.To, true
+	}
+	return "", "", false
+}
+
+// AllItemsDated reports whether every item carries its own date of
+// service.
+func AllItemsDated(items []Item) bool {
+	for _, it := range items {
+		if _, _, ok := it.ServicePeriod(); !ok {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+// ServiceLine formats an item's date of service with its label
+// ("Leistungsdatum: 03.12.2026", "Leistungszeitraum: 01.12.2026 –
+// 31.12.2026"), or returns "" for an undated item. Both renderers print
+// it under the item.
+func ServiceLine(it Item, loc *locale.Locale) string {
+	first, last, ok := it.ServicePeriod()
+	if !ok {
+		return ""
+	}
+	if first == last {
+		return loc.Labels.ServiceDate + ": " + loc.FormatDate(first)
+	}
+	return loc.Labels.ServicePeriod + ": " + loc.FormatDate(first) + " – " + loc.FormatDate(last)
+}
+
+// ServiceNote states the time of supply for invoice items without a
+// date of their own (§ 14 Abs. 4 Satz 1 Nr. 6 UStG: the date is required
+// even when it is the invoice date). It is "" when every item is dated,
+// and on offers.
+func ServiceNote(cfg *Config, loc *locale.Locale, docType DocType) string {
+	if docType != DocInvoice || AllItemsDated(cfg.Items) {
+		return ""
+	}
+	return loc.Labels.ServiceDateIsInvoiceDate
+}
 
 // UnmarshalYAML decodes an item and records which of price and
 // quantity it sets. The keys are checked strictly here, because

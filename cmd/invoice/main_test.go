@@ -1166,3 +1166,101 @@ func requireFontsOK() bool {
 	_, _, err := config.FindFonts(&config.Config{})
 	return err == nil
 }
+
+// ============================================================
+// Dates of service
+// ============================================================
+
+func TestCLIItemDates(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	appendCompany(t, data, "zugferd: true\n")
+	writeDefinition(t, data, "dated", `
+customer: acme
+items:
+  - product: consulting
+    quantity: 3
+    date: "2026-12-03"
+  - product: hosting
+    date: "2026-11"
+  - description: Server migration
+    quantity: 1
+    price: 800
+    from: "2026-11-16"
+    to: "2026-12-04"
+`)
+	mustRun(t, dir, env, "issue", "-fpdf", "-html", "dated")
+	first := num("inv", 1)
+	html := readFile(t, outFile(t, data, "*"+first+".html"))
+	for _, want := range []string{"Leistungsdatum: 03.12.2026", "Leistungszeitraum: 01.11.2026 – 30.11.2026", "Leistungszeitraum: 16.11.2026 – 04.12.2026"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "Leistungsdatum entspricht Rechnungsdatum") {
+		t.Error("with every item dated, no invoice-wide service note")
+	}
+	snapshot := readFile(t, outFile(t, data, "*"+first+".yaml"))
+	for _, want := range []string{`date: "2026-12-03"`, `from: "2026-11-01"`, `to: "2026-11-30"`, `from: "2026-11-16"`} {
+		if !strings.Contains(snapshot, want) {
+			t.Errorf("snapshot lacks %q:\n%s", want, snapshot)
+		}
+	}
+	xml := strings.Join(strings.Fields(readFile(t, outFile(t, data, "*"+first+"_factur-x.xml"))), " ")
+	if !strings.Contains(xml, "<ram:ApplicableHeaderTradeDelivery/>") || !strings.Contains(xml, ">20261101<") || !strings.Contains(xml, ">20261204<") {
+		t.Errorf("the e-invoice must carry the invoice period 2026-11-01..2026-12-04:\n%s", xml)
+	}
+
+	// Undated items: the invoice date is the date of service, said on
+	// the PDF and given as the delivery date in the XML.
+	writeDefinition(t, data, "undated", hostingInvoice)
+	mustRun(t, dir, env, "issue", "-fpdf", "-html", "undated")
+	second := num("inv", 2)
+	if html := readFile(t, outFile(t, data, "*"+second+".html")); !strings.Contains(html, "Leistungsdatum entspricht Rechnungsdatum.") {
+		t.Error("an undated invoice states the time of supply")
+	}
+	xml = readFile(t, outFile(t, data, "*"+second+"_factur-x.xml"))
+	if !strings.Contains(xml, "<ram:ActualDeliverySupplyChainEvent>") || !strings.Contains(xml, ">"+time.Now().Format("20060102")+"<") {
+		t.Errorf("the delivery date of an undated invoice is the issue date:\n%s", xml)
+	}
+
+	writeDefinition(t, data, "bad-dates", `
+customer: acme
+items:
+  - product: hosting
+    date: "2026-13-45"
+  - product: hosting
+    from: "2026-12-01"
+  - product: hosting
+    from: "2026-12-05"
+    to: "2026-12-01"
+  - product: hosting
+    date: "2026-12-01"
+    from: "2026-12-01"
+    to: "2026-12-02"
+`)
+	_, stderr := mustFail(t, dir, env, "issue", "-fpdf", "bad-dates")
+	for _, want := range []string{"items[1].date", "items[2]: from and to must both be dates", "items[3]: to 2026-12-01 is before from", "items[4]: set either date or from/to"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q: %s", want, stderr)
+		}
+	}
+}
+
+// The items of a recurring invoice cover the billing period — or, with
+// arrears, the period before.
+func TestCLIRecurringServicePeriods(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	last := monthStart(-1)
+	writeDefinition(t, data, "advance", recurringDefinition(last, last, 1))
+	writeDefinition(t, data, "arrears", strings.Replace(recurringDefinition(last, last, 1), "schedule:\n", "schedule:\n  arrears: true\n", 1))
+	mustRun(t, dir, env, "issue", "-fpdf", "advance", "arrears")
+	for i, month := range []time.Time{last, monthStart(-2)} {
+		snapshot := readFile(t, outFile(t, data, "*"+num("inv", i+1)+".yaml"))
+		from, to := month.Format("2006-01-02"), month.AddDate(0, 1, -1).Format("2006-01-02")
+		if !strings.Contains(snapshot, `from: "`+from+`"`) || !strings.Contains(snapshot, `to: "`+to+`"`) {
+			t.Errorf("%s must cover %s..%s:\n%s", num("inv", i+1), from, to, snapshot)
+		}
+	}
+}

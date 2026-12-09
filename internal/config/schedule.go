@@ -44,12 +44,22 @@ type Schedule struct {
 	On    string `yaml:"on,omitempty" toml:"on"`
 	Start string `yaml:"start,omitempty" toml:"start"`
 	End   string `yaml:"end,omitempty" toml:"end"`
-	// ID is a stable identity for this recurring definition, used to
-	// tell which snapshots belong to it. It defaults to the definition
-	// file's base name — which changes when the file is renamed, so a
-	// renamed definition would re-invoice every past period. Set an
-	// explicit id before renaming a recurring definition.
+	// ID is the older form of the definition's top-level id:.
 	ID string `yaml:"id,omitempty" toml:"id"`
+	// Arrears bills the period before the due one: the invoice of
+	// 1 December covers November. Without it, an invoice covers the
+	// period it is due in.
+	Arrears bool `yaml:"arrears,omitempty" toml:"arrears"`
+}
+
+// ServiceRange is the service period a recurring invoice for period p
+// covers: p itself, or the period before it with arrears.
+func (s *Schedule) ServiceRange(p Period) (first, last time.Time) {
+	first, last = s.Range(p.Date)
+	if s.Arrears {
+		first, last = s.Range(first.AddDate(0, 0, -1))
+	}
+	return first, last
 }
 
 // Recurring records the provenance of a generated invoice: which
@@ -271,6 +281,9 @@ func (s *Schedule) Range(t time.Time) (first, last time.Time) {
 		return first, first.AddDate(0, 3, -1)
 	default: // year: from the anniversary (start's month and day) for one year
 		first = s.PeriodOf(t).Date
+		if t.Format("2006-01-02") < first.Format("2006-01-02") {
+			first = first.AddDate(-1, 0, 0) // before this year's anniversary
+		}
 		return first, first.AddDate(1, 0, -1)
 	}
 }

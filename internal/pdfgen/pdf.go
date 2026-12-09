@@ -366,6 +366,10 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 			pdf.SetFont("inv", "", 7.5)
 			detLines = splitLines(pdf, strings.TrimSpace(item.Details), descW)
 		}
+		if service := config.ServiceLine(item, loc); service != "" {
+			pdf.SetFont("inv", "", 7.5)
+			detLines = append(detLines, splitLines(pdf, service, descW)...)
+		}
 
 		nLines := len(titleLines) + len(detLines)
 		rowH := float64(nLines)*lineH + 4
@@ -509,7 +513,11 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	pdf.SetY(sumY + 3)
 
 	// ========== TAX NOTICE (small business exemption etc.) ==========
-	if cfg.Notice != "" {
+	// followed by the time of supply for undated items.
+	for _, notice := range []string{cfg.Notice, config.ServiceNote(cfg, loc, docType)} {
+		if notice == "" {
+			continue
+		}
 		nY := pdf.GetY() + 2
 		if nY > pageH-30 {
 			pdf.AddPage()
@@ -518,7 +526,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 		pdf.SetXY(lm, nY)
 		pdf.SetFont("inv", "", 7)
 		pdf.SetTextColor(130, 130, 130)
-		pdf.MultiCell(cw, 3.5, cfg.Notice, "", "L", false)
+		pdf.MultiCell(cw, 3.5, notice, "", "L", false)
 	}
 
 	// ========== NOTES ==========
