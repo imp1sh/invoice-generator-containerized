@@ -16,10 +16,9 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| B13 | Low | TOML `mail` handling |
 | B15 | Low | XML silently defaults a missing country to `DE` |
 | B16 | Low | Non-ASCII attachment filename encoding |
-| N2–N7 | — | Found during the rework, see below |
+| N2–N8 | — | Found during the rework, see below |
 
 ## a) Bugs
 
@@ -32,12 +31,12 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | B5 | High | `ScanArchive` skipped unreadable snapshots, so their numbers counted as free. | ✅ The ledger loads strictly: an unreadable record stops the command (`TestLoadIsStrict`) |
 | B6 | Med | One invalid definition stopped the whole `run-due` batch (`os.Exit` inside validation). | ✅ `validateDocument` collects every error; `run` and `issue --pending` report a definition and continue |
 | B7 | Med | Re-rendering a snapshot wrote into the archive (overwrote the PDF or added a second entry with the same number). | ✅ Issued documents are immutable and never re-rendered; `preview` writes to `out/preview/` only |
-| B8 | Med | Explicit `price: 0`/`quantity: 0` counted as unset and took the catalogue values. | ✅ `priceSet`/`quantitySet`; `TestResolveExplicitZeroAndProductRef` |
+| B8 | Med | Explicit `price: 0`/`quantity: 0` counted as unset and took the catalogue values. | ✅ `priceSet`/`quantitySet`; `TestResolveExplicitZeroAndProductRef`. This held for YAML only; TOML followed with N9 |
 | B9 | Med | The issue date was not required; an undated invoice was generated and mailed. | ✅ The issue date is assigned when the number is claimed; definitions reject `invoice.number`/`invoice.date` |
 | B10 | Med | `language_overrides` was applied before `-lang`; `EN`/`en-US` was normalized for the PDF but not for overrides or the mail template. | ✅ `-lang` is gone. `locale.Normalize` is the one normalization (case, region, unset = German); `language_overrides` and the mail template look a language up as written first, then normalized (`locale.Candidates`), so a working `mail/en_US.tmpl` keeps working and `mail/en.tmpl` is found too. An unset language is now German for the country names as well (they printed the bare code). `TestCLILanguageFormsShareTheEnglishTexts`, `TestApplyLanguageOverridesNormalizesTheLanguage`, `TestNormalize` |
 | B11 | Med | Quotes shared the invoice number sequence. | ✅ One sequence per kind (`inv`/`off`), and every claim counts |
 | B12 | Low | `format.currency_symbol` is stored in a process-global map and leaks into later documents; `send` never applies it. | ✅ The symbol is part of the per-document `Locale`; `RegisterCurrencySymbol` and the global write are gone, and a resend builds the same locale. `TestCLICurrencySymbolStaysWithItsDocument`, `TestCurrencySymbolStaysWithItsDocument` |
-| B13 | Low | TOML `mail = true` is rejected; `[mail] cc = […]` sends nothing but is recorded as a delivery request. | ☐ Add `UnmarshalTOML` for `MailRequest`, or reject `mail` in TOML with a clear error |
+| B13 | Low | TOML `mail = true` is rejected; `[mail] cc = […]` sends nothing but is recorded as a delivery request. | ✅ `MailRequest.UnmarshalTOML` accepts the same two forms as YAML (a bool, or a `[mail]` table whose only key is `cc`, which enables delivery) and checks the keys itself, because the TOML decoder counts everything under an unmarshaler as decoded. `TestMailRequestFormsAgreeInYAMLAndTOML`, `TestMailRequestLayersInTOML`, `TestCLIMailInTOMLDefinitions` |
 | B14 | Low | `run-due -o x.pdf` made every invoice overwrite one file. | ✅ `issue`/`run` accept no output path; names are derived from the number |
 | B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ☐ Make a missing country a configuration error (or omit the address consistently) in `zugferd.go` |
 | B16 | Low | Non-ASCII attachment names are RFC-2047 encoded inside a quoted parameter; HELO was `localhost`. | ◐ HELO uses the sender's domain (`heloName`). ☐ Attachment names: RFC 2231 `filename*=UTF-8''…` |
@@ -82,14 +81,14 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | N5 | The recurring test definition `demmer-jochen-test-recurring` (`every: day`, `mail: true`) bills and mails daily until `schedule.end` is set and approved |
 | N6 | Offer conversion matches offered prices by `product_ref`, falling back to description. A product renamed after the offer falls back to the catalogue price; consider matching only by ref and warning when there is none |
 | N7 | Preview writes a `_factur-x.xml` sidecar next to the PDF, but the XML is not embedded; a preview can therefore not be validated as a hybrid document — validate the sidecar with Mustang/veraPDF in the A8 gate |
+| N8 | A TOML definition cannot reference a customer file: `customer = "acme"` fails with "expected table but found string", because `Customer` has a YAML unmarshaler only — the same gap `MailRequest` had (B13). Add `Customer.UnmarshalTOML` (a string is the reference, a table is inline; `decodeTOMLTable` does the strict part), or document TOML definitions as inline-only. The README does not mention TOML at all. Found while testing B13 |
+| N9 | ✅ The B8 fix lived in the YAML unmarshaler of `Item` only: in a TOML definition an explicit `price = 0` / `quantity = 0` on a product item was silently billed at the product price / 1 — a wrong amount without an error. `Item.UnmarshalTOML` records them like YAML does and checks the keys. `TestResolveExplicitZeroInTOML`, `TestTOMLItemKeepsAllFields`. Found while testing B13; with it every custom YAML unmarshaler (`MailRequest`, `Item`, `Customer`, `DocNumber`) has been compared against TOML — only `Customer` (N8) is left |
 
 ## Reproducing
 
 The review's probes were ad-hoc; the fixed findings now have permanent
 tests (`go test ./...`, `go test -race ./...`). For the open ones:
 
-- B13: a TOML definition with `mail = true`; and `[mail] cc = […]`
-  alone (recorded as `deliver: true`, nothing sent).
 - B15: an e-invoice with an empty `company.country`/`customer.country`
   shows `DE` in the XML only.
 - B16: a mail attachment name with non-ASCII characters.

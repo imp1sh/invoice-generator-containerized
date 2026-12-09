@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -302,6 +303,78 @@ func TestDocNumberTOMLInteger(t *testing.T) {
 	}
 }
 
+// mail is a bool or a mapping/table with cc, and YAML and TOML must
+// mean the same by it: the table form used to leave delivery off in
+// TOML while its snapshot recorded a request, and the bool was refused
+// (B13).
+func TestMailRequestFormsAgreeInYAMLAndTOML(t *testing.T) {
+	cases := []struct {
+		name       string
+		yaml, toml string
+		want       MailRequest
+		// yamlErr and tomlErr are what each format's error must say; an
+		// empty one means the document decodes to want.
+		yamlErr, tomlErr string
+	}{
+		{"true", "mail: true\n", "mail = true\n", MailRequest{Enabled: true}, "", ""},
+		{"false", "mail: false\n", "mail = false\n", MailRequest{}, "", ""},
+		{"cc enables delivery", "mail:\n  cc: [a@x.de, b@x.de]\n", "[mail]\ncc = [\"a@x.de\", \"b@x.de\"]\n",
+			MailRequest{Enabled: true, CC: []string{"a@x.de", "b@x.de"}}, "", ""},
+		{"an empty mapping enables delivery", "mail: {}\n", "[mail]\n", MailRequest{Enabled: true}, "", ""},
+		{"a typo is an error", "mail:\n  c: [a@x.de]\n", "[mail]\nc = [\"a@x.de\"]\n", MailRequest{},
+			`unknown key "c"`, `unknown key "c"`},
+		{"cc is a list", "mail:\n  cc: a@x.de\n", "[mail]\ncc = \"a@x.de\"\n", MailRequest{},
+			"cannot unmarshal", "mail.cc must be a list"},
+		{"neither bool nor mapping", "mail: 5\n", "mail = 5\n", MailRequest{}, "mail must be", "mail must be"},
+	}
+	for _, tc := range cases {
+		for format, src := range map[string]string{"yaml": tc.yaml, "toml": tc.toml} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				var cfg Config
+				err := DecodeLayer(&cfg, []byte(src), "definition."+format, t.TempDir())
+				if wantErr := map[string]string{"yaml": tc.yamlErr, "toml": tc.tomlErr}[format]; wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), wantErr) {
+						t.Fatalf("error = %v, want one mentioning %q", err, wantErr)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(cfg.Mail, tc.want) {
+					t.Errorf("mail = %+v, want %+v", cfg.Mail, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// A later layer overrides the earlier one's mail request in TOML as it
+// does in YAML: mail = false cancels the company default, a table
+// replaces it.
+func TestMailRequestLayersInTOML(t *testing.T) {
+	var cfg Config
+	dir := t.TempDir()
+	if err := DecodeLayer(&cfg, []byte("mail = true\n"), "company.toml", dir); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Mail.Enabled {
+		t.Fatal("the company default must enable delivery")
+	}
+	if err := DecodeLayer(&cfg, []byte("[mail]\ncc = [\"a@x.de\"]\n"), "invoice.toml", dir); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Mail.Enabled || !reflect.DeepEqual(cfg.Mail.CC, []string{"a@x.de"}) {
+		t.Errorf("the table must replace the default: %+v", cfg.Mail)
+	}
+	if err := DecodeLayer(&cfg, []byte("mail = false\n"), "invoice.local.toml", dir); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mail.Enabled || len(cfg.Mail.CC) != 0 {
+		t.Errorf("mail = false must cancel the request: %+v", cfg.Mail)
+	}
+}
+
 func TestRoundCentsHalfUp(t *testing.T) {
 	cases := map[float64]float64{1.005: 1.01, 2.675: 2.68, -1.005: -1.01, -0.001: 0}
 	for in, want := range cases {
@@ -405,7 +478,9 @@ func TestLoadIntoTOMLItemsReplaceEarlierItems(t *testing.T) {
 	if _, err := LoadInto(cfg, base); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Items) != 1 || cfg.Items[0] != (Item{Description: "Real", Quantity: 2, Price: 5}) {
+	// The item wrote price and quantity, so both are recorded as set —
+	// exactly what the YAML decoder records for the same item.
+	if len(cfg.Items) != 1 || cfg.Items[0] != (Item{Description: "Real", Quantity: 2, Price: 5, priceSet: true, quantitySet: true}) {
 		t.Errorf("items = %+v", cfg.Items)
 	}
 }

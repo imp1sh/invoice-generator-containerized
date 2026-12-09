@@ -329,3 +329,69 @@ func TestResolveExplicitZeroAndProductRef(t *testing.T) {
 		t.Errorf("a misspelled item key must fail: %v", err)
 	}
 }
+
+// The same in TOML: its decoder never told the config that price = 0
+// was written, so a free product item was billed at the product price —
+// the B8 fix only covered YAML (N9).
+func TestResolveExplicitZeroInTOML(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "products", "hosting.yaml"), "description: Hosting\nprice: 89.0\n")
+	var cfg Config
+	def := "[[items]]\nproduct = \"hosting\"\nprice = 0\n\n[[items]]\nproduct = \"hosting\"\nquantity = 0\n\n[[items]]\nproduct = \"hosting\"\n"
+	if err := DecodeLayer(&cfg, []byte(def), "definition.toml", dir); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Items[0].HasPrice() || cfg.Items[1].HasPrice() || cfg.Items[2].HasPrice() {
+		t.Errorf("HasPrice: %v %v %v", cfg.Items[0].HasPrice(), cfg.Items[1].HasPrice(), cfg.Items[2].HasPrice())
+	}
+	if err := Resolve(&cfg, Dirs{Products: filepath.Join(dir, "products")}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]float64{{1, 0}, {0, 89}, {1, 89}}
+	for i, it := range cfg.Items {
+		if got := [2]float64{it.Quantity, it.Price}; got != want[i] {
+			t.Errorf("item %d: quantity/price %v, want %v", i, got, want[i])
+		}
+		if it.ProductRef != "hosting" || it.Product != "" {
+			t.Errorf("item %d product key: %+v", i, it)
+		}
+	}
+
+	var typo Config
+	err := DecodeLayer(&typo, []byte("[[items]]\nproduct = \"hosting\"\npricee = 3\n"), "definition.toml", dir)
+	if err == nil || !strings.Contains(err.Error(), "pricee") {
+		t.Errorf("a misspelled item key must fail: %v", err)
+	}
+	if err := DecodeLayer(&typo, []byte("items = [1]\n"), "definition.toml", dir); err == nil {
+		t.Error("an item that is not a table must fail")
+	}
+}
+
+// Every field an inline TOML item can carry survives the decoding that
+// records price and quantity.
+func TestTOMLItemKeepsAllFields(t *testing.T) {
+	var cfg Config
+	def := `
+[[items]]
+description = "Web Development"
+details = "Landing page"
+quantity = 10
+unit = "hours"
+price = 85.5
+date = "2026-03-01"
+from = "2026-03-01"
+to = "2026-03-31"
+comment = "March"
+`
+	if err := DecodeLayer(&cfg, []byte(def), "definition.toml", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	want := Item{
+		Description: "Web Development", Details: "Landing page", Quantity: 10, Unit: "hours", Price: 85.5,
+		Date: "2026-03-01", From: "2026-03-01", To: "2026-03-31", Comment: "March",
+		priceSet: true, quantitySet: true,
+	}
+	if len(cfg.Items) != 1 || cfg.Items[0] != want {
+		t.Errorf("item = %+v, want %+v", cfg.Items, want)
+	}
+}

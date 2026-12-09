@@ -721,6 +721,62 @@ func TestCLIMailCompanyDefault(t *testing.T) {
 	})
 }
 
+// A TOML definition asks for delivery like a YAML one: mail = true, or a
+// [mail] table that adds carbon copies (B13).
+func TestCLIMailInTOMLDefinitions(t *testing.T) {
+	requireFonts(t)
+	// The customer is inline: a TOML definition cannot reference a
+	// customer file yet (TODO N8).
+	const body = `
+[customer]
+name = "Acme Corp"
+email = "jane@client.de"
+address = "Road 1"
+zip = "12345"
+city = "Munich"
+country = "DE"
+
+[invoice]
+due_days = 14
+
+[[items]]
+product = "hosting"
+quantity = 1
+`
+	issue := func(t *testing.T, mailKey string) (*fakeRelay, string) {
+		t.Helper()
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay.ln.Addr().String(), mailedInvoice)
+		if err := os.Remove(filepath.Join(data, "invoices", "acme-invoice.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, "invoices", "acme-invoice.toml"), []byte(mailKey+body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return relay, mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
+	}
+
+	t.Run("mail = true", func(t *testing.T) {
+		relay, stdout := issue(t, "mail = true\n")
+		if msgs := relay.messages(); len(msgs) != 1 || !strings.Contains(msgs[0], "To: <jane@client.de>") {
+			t.Fatalf("relay got %d messages; output:\n%s", len(msgs), stdout)
+		}
+	})
+	t.Run("a [mail] table with cc mails the customer and the copy", func(t *testing.T) {
+		relay, stdout := issue(t, "[mail]\ncc = [\"billing@client.de\"]\n")
+		msgs := relay.messages()
+		if len(msgs) != 1 || !strings.Contains(msgs[0], "billing@client.de") {
+			t.Fatalf("relay got %d messages; output:\n%s", len(msgs), stdout)
+		}
+	})
+	t.Run("mail = false mails nothing", func(t *testing.T) {
+		relay, _ := issue(t, "mail = false\n")
+		if n := len(relay.messages()); n != 0 {
+			t.Errorf("relay got %d messages", n)
+		}
+	})
+}
+
 // An offer is mailed with its own title, its own terms instead of the
 // payment terms, and its own template from mail/offer/.
 func TestCLIOfferMail(t *testing.T) {

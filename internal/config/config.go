@@ -231,8 +231,9 @@ type SMTPConfig struct {
 // for delivery, the mapping additionally carbon-copies further
 // addresses. A later layer can cancel it again with mail: false.
 type MailRequest struct {
-	// Enabled is set by the YAML unmarshaler whenever a mail: key asks
-	// for delivery (true or the mapping form); mail: false cancels.
+	// Enabled is set by the YAML and TOML unmarshalers whenever a mail
+	// key asks for delivery (true or the mapping/table form); mail:
+	// false cancels.
 	Enabled bool `yaml:"-" toml:"-"`
 	// CC lists further recipients beyond the customer's address.
 	CC []string `yaml:"cc,omitempty" toml:"cc"`
@@ -268,6 +269,46 @@ func (m *MailRequest) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	default:
 		return fmt.Errorf("mail must be true/false or a mapping with cc: (line %d)", node.Line)
+	}
+}
+
+// UnmarshalTOML accepts the same two forms as YAML: mail = true/false and
+// a [mail] table with cc = [...], which enables delivery. The TOML
+// decoder hands a custom unmarshaler the raw value and counts every key
+// under it as decoded, so the keys are checked here: a typo such as
+// "c = [...]" must fail the run instead of silently dropping a
+// recipient.
+func (m *MailRequest) UnmarshalTOML(v any) error {
+	switch t := v.(type) {
+	case bool:
+		*m = MailRequest{Enabled: t}
+		return nil
+	case map[string]any:
+		for key := range t {
+			if key != "cc" {
+				return fmt.Errorf("unknown key %q in mail (the only key is cc)", key)
+			}
+		}
+		req := MailRequest{Enabled: true} // a table enables delivery
+		switch cc := t["cc"].(type) {
+		case nil:
+		case []string:
+			req.CC = cc
+		case []any:
+			for _, item := range cc {
+				addr, ok := item.(string)
+				if !ok {
+					return fmt.Errorf("mail.cc must be a list of addresses, found a %T in it", item)
+				}
+				req.CC = append(req.CC, addr)
+			}
+		default:
+			return fmt.Errorf("mail.cc must be a list of addresses, got a %T", cc)
+		}
+		*m = req
+		return nil
+	default:
+		return fmt.Errorf("mail must be true/false or a table with cc, got a %T", v)
 	}
 }
 
@@ -545,6 +586,42 @@ func (it *Item) UnmarshalYAML(node *yaml.Node) error {
 		}
 	}
 	return nil
+}
+
+// UnmarshalTOML decodes an item like UnmarshalYAML does: the keys are
+// checked and the explicit price and quantity are recorded, so that
+// price = 0 is a free item and not a missing price taken from the
+// product file (B8 — it was only fixed for YAML).
+func (it *Item) UnmarshalTOML(v any) error {
+	table, ok := v.(map[string]any)
+	if !ok {
+		return fmt.Errorf("an item must be a table, got a %T", v)
+	}
+	type alias Item // no methods: decodes the fields without recursing
+	var a alias
+	if err := decodeTOMLTable(table, &a); err != nil {
+		return err
+	}
+	*it = Item(a)
+	_, it.priceSet = table["price"]
+	_, it.quantitySet = table["quantity"]
+	return nil
+}
+
+// decodeTOMLTable decodes the table a custom UnmarshalTOML received into
+// dst, as strictly as a plain struct decode: unknown keys are errors. The
+// TOML decoder counts every key under a custom unmarshaler as decoded, so
+// without this a misspelled key would be dropped without a word.
+func decodeTOMLTable(table map[string]any, dst any) error {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(table); err != nil {
+		return err
+	}
+	md, err := toml.Decode(buf.String(), dst)
+	if err != nil {
+		return err
+	}
+	return UndecodedError(md)
 }
 
 type FontCfg struct {
