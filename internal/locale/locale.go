@@ -52,6 +52,18 @@ type Labels struct {
 
 	// ReverseCharge is the invoice notice for vat.reverse_charge.
 	ReverseCharge string
+
+	// Preview stands in for the number on a preview, which has none.
+	Preview string
+	// ServiceDate and ServicePeriod label an item's date of service.
+	ServiceDate   string
+	ServicePeriod string
+	// ServiceDateIsInvoiceDate states the time of supply when no item
+	// carries a date of its own.
+	ServiceDateIsInvoiceDate string
+	// OfferReference names the offer an invoice is based on; it is
+	// formatted with the offer number and the offer date.
+	OfferReference string
 }
 
 // Locale defines formatting rules and labels for a language.
@@ -92,6 +104,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Angebot", QuoteNr: "Angebot Nr.", ValidUntil: "Gültig bis", QuoteDate: "Angebotsdatum", QuoteTo: "ANGEBOT AN",
 			TaxNumber:     "Steuernr.",
 			ReverseCharge: "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge).",
+			Preview:       "VORSCHAU", ServiceDate: "Leistungsdatum", ServicePeriod: "Leistungszeitraum",
+			ServiceDateIsInvoiceDate: "Leistungsdatum entspricht Rechnungsdatum.",
+			OfferReference:           "Gemäß Angebot %s vom %s.",
 		},
 		DateFormat: "02.01.2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -107,6 +122,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Quote", QuoteNr: "Quote No.", ValidUntil: "Valid Until", QuoteDate: "Quote Date", QuoteTo: "QUOTE FOR",
 			TaxNumber:     "Tax No.",
 			ReverseCharge: "Reverse charge: VAT to be accounted for by the recipient.",
+			Preview:       "PREVIEW", ServiceDate: "Service date", ServicePeriod: "Service period",
+			ServiceDateIsInvoiceDate: "The service date is the invoice date.",
+			OfferReference:           "As per quote %s of %s.",
 		},
 		DateFormat: "01/02/2006", DecimalSep: ".", ThousandSep: ",", CurrencyPos: "before", CurrencySpace: false,
 	},
@@ -122,6 +140,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Devis", QuoteNr: "Devis n°", ValidUntil: "Valable jusqu'au", QuoteDate: "Date du devis", QuoteTo: "DEVIS POUR",
 			TaxNumber:     "N° fiscal",
 			ReverseCharge: "Autoliquidation : TVA due par le preneur.",
+			Preview:       "APERÇU", ServiceDate: "Date de prestation", ServicePeriod: "Période de prestation",
+			ServiceDateIsInvoiceDate: "La date de prestation est la date de facture.",
+			OfferReference:           "Selon devis %s du %s.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: " ", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -137,6 +158,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Presupuesto", QuoteNr: "Presupuesto #", ValidUntil: "Válido hasta", QuoteDate: "Fecha del presupuesto", QuoteTo: "PRESUPUESTO PARA",
 			TaxNumber:     "N.º fiscal",
 			ReverseCharge: "Inversión del sujeto pasivo.",
+			Preview:       "VISTA PREVIA", ServiceDate: "Fecha del servicio", ServicePeriod: "Período del servicio",
+			ServiceDateIsInvoiceDate: "La fecha del servicio es la fecha de la factura.",
+			OfferReference:           "Según presupuesto %s del %s.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -152,6 +176,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Preventivo", QuoteNr: "Preventivo n.", ValidUntil: "Valido fino al", QuoteDate: "Data preventivo", QuoteTo: "PREVENTIVO PER",
 			TaxNumber:     "Cod. fiscale",
 			ReverseCharge: "Inversione contabile.",
+			Preview:       "ANTEPRIMA", ServiceDate: "Data della prestazione", ServicePeriod: "Periodo della prestazione",
+			ServiceDateIsInvoiceDate: "La data della prestazione è la data della fattura.",
+			OfferReference:           "Come da preventivo %s del %s.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -167,6 +194,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Offerte", QuoteNr: "Offerte #", ValidUntil: "Geldig tot", QuoteDate: "Offertedatum", QuoteTo: "OFFERTE VOOR",
 			TaxNumber:     "Fiscaal nr.",
 			ReverseCharge: "Btw verlegd.",
+			Preview:       "VOORBEELD", ServiceDate: "Leverdatum", ServicePeriod: "Leveringsperiode",
+			ServiceDateIsInvoiceDate: "De leverdatum is de factuurdatum.",
+			OfferReference:           "Volgens offerte %s van %s.",
 		},
 		DateFormat: "02-01-2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "before", CurrencySpace: true,
 	},
@@ -182,6 +212,9 @@ var locales = map[string]*Locale{
 			QuoteTitle: "Orçamento", QuoteNr: "Orçamento #", ValidUntil: "Válido até", QuoteDate: "Data do orçamento", QuoteTo: "ORÇAMENTO PARA",
 			TaxNumber:     "N.º fiscal",
 			ReverseCharge: "Autoliquidação.",
+			Preview:       "PRÉ-VISUALIZAÇÃO", ServiceDate: "Data do serviço", ServicePeriod: "Período do serviço",
+			ServiceDateIsInvoiceDate: "A data do serviço é a data da fatura.",
+			OfferReference:           "Conforme orçamento %s de %s.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},

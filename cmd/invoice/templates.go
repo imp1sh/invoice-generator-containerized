@@ -103,7 +103,9 @@ smtp:
 func invoiceTemplate(lang string) string {
 	return fmt.Sprintf(`# ============================================================
 # Invoice definition (invoice.yaml)
-# Usage: invoice generate invoice.yaml
+# Check it:  invoice preview invoice.yaml
+# Issue it:  invoice issue invoice.yaml
+# The number and the date are assigned when it is issued.
 #
 # References: customer -> customers/acme.yaml, product ->
 # products/hosting.yaml (both are created by this init command).
@@ -122,10 +124,7 @@ language: "%s"
 customer: acme
 
 invoice:
-  number: 2026-001           # required for manual generation
-  date: "2026-03-01"
-  due_days: 14                # due_date = date + 14
-  # status: "SENT"
+  due_days: 14                # due date = issue date + 14
 
 # Product references: products/<product>.yaml holds description, unit
 # and unit price; quantity and the optional comment are per invoice.
@@ -138,14 +137,17 @@ items:
 # Embed the ZUGFeRD/Factur-X e-invoice XML (BASIC profile):
 # zugferd: true
 
-# Recurring invoice — a Kubernetes CronJob runs "invoice run-due"
-# daily and this definition is generated every interval:
+# Recurring invoice: approve it once with "invoice issue"; the daily
+# "invoice run" then bills every interval from the approved version:
 # schedule:
 #   every: month           # day | week | month | quarter | year
 #   on: 1                  # day of month (weekday for week)
 #   start: "2026-01-01"    # optional: first period
 #   end: "2027-12-31"      # optional: last period
-#   id: acme-hosting       # optional: stable identity across renames
+
+# Stable identity in the ledger (default: the file name) — set it
+# before renaming a definition that was already issued:
+# id: acme-hosting
 
 # Email this invoice to the customer when it is issued (the SMTP relay
 # is configured once in company.yaml under smtp:). Uncomment to mark
@@ -159,16 +161,20 @@ items:
 `, lang)
 }
 
-func quoteTemplate(lang string) string {
+func offerTemplate(lang string) string {
 	return fmt.Sprintf(`# ============================================================
-# Quote / Angebot (non-binding offer)
-# Usage: invoice quote quote.yaml
-# Note: -zugferd is not available for quotes (e-invoicing applies to
-# actual invoices only).
+# Offer / Angebot (offer.yaml)
+# Check it:  invoice preview offer.yaml
+# Issue it:  invoice issue offer.yaml
+# The number and the date are assigned when it is issued. An offer
+# never carries an e-invoice. Once accepted, remove "kind: offer" and
+# run invoice issue again: that issues the invoice for this offer.
 #
 # References: customer -> customers/acme.yaml, product ->
 # products/hosting.yaml (both are created by this init command).
 # ============================================================
+
+kind: offer
 
 # Language (or set in company.yaml)
 language: "%s"
@@ -177,27 +183,24 @@ language: "%s"
 customer: acme
 
 invoice:
-  number: A-2026-001
-  date: "2026-03-01"
-  valid_until: "2026-03-31"
-  # status: "DRAFT"
+  valid_days: 30              # valid until issue date + 30
 
 # Product references: products/<product>.yaml holds description, unit
-# and unit price; quantity and the optional comment are per quote.
+# and unit price; quantity and the optional comment are per offer.
 items:
   - product: hosting
     quantity: 1
     # comment: "January 2026"   # optional sub-line under the position
     # price: 89.00               # optional: override the product price
 
-# Email this quote when it is issued (requires the smtp: relay in
+# Email this offer when it is issued (requires the smtp: relay in
 # company.yaml):
 # mail: true
 # mail:
 #   cc: [billing@client.de]
 
-# Notes (shown at the bottom of the quote)
-# notes: "This quote is non-binding and valid until the date above."
+# Notes (shown at the bottom of the offer)
+# notes: "This offer is non-binding and valid until the date above."
 `, lang)
 }
 

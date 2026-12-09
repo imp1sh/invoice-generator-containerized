@@ -1,6 +1,8 @@
 # Design: issuing documents — numbers, ledger, offers
 
-Status: proposal (2026-12-08). Nothing in this document is implemented yet.
+Status: in progress on the `issuing` branch. Implemented: the ledger,
+the commands, offers and recurring approvals. Open: the offer price
+lock and differences report (§8), item dates (§10).
 
 It replaces how the tool issues documents today: the snapshot scan in
 `internal/config/archive.go`, hand-written numbers in definitions,
@@ -212,7 +214,7 @@ voiding and issuing again gives the document a current date.
 ## 8. Offers and one-off invoices
 
 **Kinds.** A definition has `kind: offer` or `kind: invoice` (the
-default). This replaces `document: quote` and the `quote` command.
+default). This replaces the `quote` command.
 
 **Offers**
 
@@ -418,8 +420,9 @@ Deployments that pull `:latest` on every run must keep working through
 the switch:
 
 1. **Aliases** for one transition release: `run-due` for `run`,
-   `numbering.first` for `numbering.invoice.first`, `document: quote`
-   for `kind: offer`, `schedule.id` for `id`.
+   `numbering.first` for `numbering.invoice.first`, `schedule.id` for
+   `id`. Quote definitions get `kind: offer` (the old `quote` command
+   set the document type, not the file).
 2. **`invoice ledger import`** (once): for every snapshot in `out/` it
    creates a claim and an `.issued` record with `deliver: false`,
    keeping the legacy number (`2026-029`), so nothing is mailed again.

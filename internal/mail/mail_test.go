@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
 )
@@ -24,15 +25,24 @@ type fakeSMTP struct {
 	mu       sync.Mutex
 	payloads []string
 	envelope []string
+	hellos   []string
+	// silent makes the server accept connections and never answer.
+	silent bool
+	// starttls makes the server advertise STARTTLS (it cannot complete
+	// the handshake; the tests only check that the client insists).
+	starttls bool
 }
 
-func startFakeSMTP(t *testing.T) *fakeSMTP {
+func startFakeSMTP(t *testing.T, options ...func(*fakeSMTP)) *fakeSMTP {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &fakeSMTP{ln: ln}
+	for _, o := range options {
+		o(s) // before serving: the handlers read the options
+	}
 	go s.serve()
 	t.Cleanup(func() { _ = ln.Close() })
 	return s
@@ -54,6 +64,10 @@ func (s *fakeSMTP) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	r := bufio.NewReader(conn)
 	w := conn
+	if s.silent {
+		_, _ = r.ReadString('\n') // blocks until the client gives up
+		return
+	}
 	fmt.Fprintln(w, "220 fake.local ESMTP")
 
 	inData := false
@@ -80,7 +94,14 @@ func (s *fakeSMTP) handle(conn net.Conn) {
 		verb := strings.ToUpper(trimmed)
 		switch {
 		case strings.HasPrefix(verb, "EHLO"), strings.HasPrefix(verb, "HELO"):
-			fmt.Fprintf(w, "250-fake.local\r\n250 8BITMIME\r\n")
+			s.mu.Lock()
+			s.hellos = append(s.hellos, trimmed)
+			s.mu.Unlock()
+			if s.starttls {
+				fmt.Fprintf(w, "250-fake.local\r\n250-STARTTLS\r\n250 8BITMIME\r\n")
+			} else {
+				fmt.Fprintf(w, "250-fake.local\r\n250 8BITMIME\r\n")
+			}
 		case strings.HasPrefix(verb, "MAIL FROM:"):
 			s.mu.Lock()
 			s.envelope = append(s.envelope, trimmed[10:])
@@ -118,6 +139,56 @@ func (s *fakeSMTP) envelopeAll() []string {
 	return s.envelope
 }
 
+func (s *fakeSMTP) helloLines() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.hellos...)
+}
+
+func TestSendInsistsOnSTARTTLS(t *testing.T) {
+	srv := startFakeSMTP(t) // no STARTTLS on offer
+	cfg := testSMTPConfig(srv)
+	cfg.Encryption = "starttls"
+	_, err := Send(cfg, "billing@test.example", "Invoice", "body", "invoice.pdf", []byte("%PDF"), []string{"jane@client.de"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "does not offer STARTTLS") {
+		t.Fatalf("a starttls relay without STARTTLS must be refused, got %v", err)
+	}
+	if len(srv.data()) != 0 {
+		t.Error("nothing may be sent in the clear")
+	}
+}
+
+func TestSendTimesOut(t *testing.T) {
+	srv := startFakeSMTP(t, func(s *fakeSMTP) { s.silent = true })
+	old := sessionTimeout
+	sessionTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { sessionTimeout = old })
+
+	start := time.Now()
+	_, err := Send(testSMTPConfig(srv), "billing@test.example", "Invoice", "body", "invoice.pdf", []byte("%PDF"), []string{"jane@client.de"}, nil, nil)
+	if err == nil {
+		t.Fatal("a relay that never answers must fail the delivery")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the session timeout did not apply: %v", elapsed)
+	}
+}
+
+func TestCheckRecipients(t *testing.T) {
+	if err := CheckRecipients([]string{"jane@client.de"}, []string{"Accounting <acc@client.de>"}, nil); err != nil {
+		t.Errorf("valid addresses: %v", err)
+	}
+	if err := CheckRecipients([]string{"jane@client.de"}, []string{"billing.client.de"}, nil); err == nil {
+		t.Error("a cc address without @ must be rejected")
+	}
+	if err := CheckRecipients([]string{"jane.client.de"}, nil, nil); err == nil {
+		t.Error("an address without @ must be rejected")
+	}
+	if err := CheckRecipients(nil, nil, nil); err == nil {
+		t.Error("no recipient at all must be rejected")
+	}
+}
+
 func testSMTPConfig(s *fakeSMTP) *config.SMTPConfig {
 	host, portStr, _ := net.SplitHostPort(s.addr())
 	port, _ := strconv.Atoi(portStr)
@@ -134,7 +205,7 @@ func TestSendDeliversPDFAttachment(t *testing.T) {
 	cfg.From = "Test GmbH <billing@test.example>"
 
 	pdf := []byte("%PDF-1.7 fake invoice payload")
-	err := Send(cfg, "", "Rechnung 2026-001", "Invoice 2026-001", "Rechnung 2026-001.pdf", pdf,
+	res, err := Send(cfg, "", "Rechnung 2026-001", "Invoice 2026-001", "Rechnung 2026-001.pdf", pdf,
 		[]string{"jane@client.de"}, []string{"billing@client.de", "Second <two@client.de>"}, []string{"archive@mycompany.de"})
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +215,20 @@ func TestSendDeliversPDFAttachment(t *testing.T) {
 		t.Fatalf("the relay received %d messages, want 1", len(srv.data()))
 	}
 	msg := srv.data()[0]
+
+	// The result names the accepted message for the ledger: its
+	// Message-ID and the bare recipient addresses.
+	if !strings.HasPrefix(res.MessageID, "<") || !strings.HasSuffix(res.MessageID, "@test.example>") ||
+		!strings.Contains(msg, "Message-ID: "+res.MessageID) {
+		t.Errorf("result Message-ID %q does not match the message", res.MessageID)
+	}
+	if fmt.Sprint(res.To, res.CC, res.BCC) != "[jane@client.de] [billing@client.de two@client.de] [archive@mycompany.de]" {
+		t.Errorf("result recipients: %v %v %v", res.To, res.CC, res.BCC)
+	}
+	// The client greets with the sender's domain, not "localhost".
+	if hellos := srv.helloLines(); len(hellos) == 0 || hellos[0] != "EHLO test.example" {
+		t.Errorf("greeting: %v", hellos)
+	}
 
 	// The envelope carries to, cc and bcc alike.
 	env := srv.envelopeAll()
@@ -202,7 +287,7 @@ func TestSendBodyDecodesToText(t *testing.T) {
 
 	body := "Invoice 2026-001\r\nPlease pay within 14 days.\r\n"
 	pdf := []byte("%PDF-1.4 body test")
-	if err := Send(cfg, "billing@test.example", "Invoice 2026-001", strings.ReplaceAll(body, "\r\n", "\n"), "invoice.pdf", pdf, []string{"jane@client.de"}, nil, nil); err != nil {
+	if _, err := Send(cfg, "billing@test.example", "Invoice 2026-001", strings.ReplaceAll(body, "\r\n", "\n"), "invoice.pdf", pdf, []string{"jane@client.de"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	msg := srv.data()[0]
@@ -306,7 +391,7 @@ func TestMainFilePayload(t *testing.T) {
 	for i := range big {
 		big[i] = byte(i % 251)
 	}
-	if err := Send(cfg, "sender@x.example", "s", strings.Repeat("x", 500), "big.pdf", big, []string{"a@b.example"}, nil, nil); err != nil {
+	if _, err := Send(cfg, "sender@x.example", "s", strings.Repeat("x", 500), "big.pdf", big, []string{"a@b.example"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	msg := srv.data()[0]

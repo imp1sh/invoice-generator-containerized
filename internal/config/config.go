@@ -79,21 +79,66 @@ type Config struct {
 	// password.
 	Smtp *SMTPConfig `yaml:"smtp,omitempty" toml:"smtp"`
 	// Document records whether a file is an invoice or a quote. Set on
-	// resolved snapshots so re-rendering and resending use the right
-	// labels; empty on definitions (they default to invoices).
+	// resolved snapshots so resending uses the right labels; a
+	// definition never sets it (it says kind: instead).
 	Document DocType `yaml:"document,omitempty" toml:"document"`
+	// Kind is what a definition issues: "invoice" (the default) or
+	// "offer". Removing kind: offer from an issued offer's definition
+	// turns it into the invoice for that offer.
+	Kind string `yaml:"kind,omitempty" toml:"kind"`
+	// ID is the definition's stable identity in the ledger. It defaults
+	// to the file name without extension; set it before renaming a
+	// definition that was already issued.
+	ID string `yaml:"id,omitempty" toml:"id"`
 }
 
-// NumberingConfig configures the automatic invoice number sequence.
+// Definition kinds (the kind: key).
+const (
+	KindInvoice = "invoice"
+	KindOffer   = "offer"
+)
+
+// NumberingConfig configures the number sequences: one per document
+// kind, numbered <prefix>-<year>-<seq>.
 type NumberingConfig struct {
-	// First is the first number to assign per year in the YYYY-NNN
-	// scheme. Years not listed start at 001. Use it to continue a
-	// sequence from an earlier system: first: {2026: 30} makes the
-	// first automatically assigned 2026 number 2026-030. The floor
-	// never lowers a sequence — numbers already above it in the archive
-	// win — and manual numbers below it are rejected (issued snapshots
-	// stay re-renderable).
+	// First is the transition alias of invoice.first.
 	First map[int]int `yaml:"first,omitempty" toml:"first"`
+	// Invoice configures the invoice sequence (prefix default "inv").
+	Invoice NumberSequence `yaml:"invoice,omitempty" toml:"invoice"`
+	// Offer configures the offer sequence (prefix default "off").
+	Offer NumberSequence `yaml:"offer,omitempty" toml:"offer"`
+}
+
+// NumberSequence is one document kind's number sequence.
+type NumberSequence struct {
+	// Prefix starts every number of the kind: inv-2026-031.
+	Prefix string `yaml:"prefix,omitempty" toml:"prefix"`
+	// First is the floor per year: first: {2026: 30} makes the first
+	// 2026 number inv-2026-030, to continue a sequence from an earlier
+	// system. Numbers already above it in the ledger win.
+	First map[int]int `yaml:"first,omitempty" toml:"first"`
+}
+
+// Sequence returns the prefix and the per-year floor of a kind's number
+// sequence, with the defaults applied: prefix inv/off, and for invoices
+// the transition alias numbering.first.
+func (n NumberingConfig) Sequence(kind string) (prefix string, first map[int]int) {
+	switch kind {
+	case KindOffer:
+		prefix, first = n.Offer.Prefix, n.Offer.First
+		if prefix == "" {
+			prefix = "off"
+		}
+	default:
+		prefix, first = n.Invoice.Prefix, n.Invoice.First
+		if prefix == "" {
+			prefix = "inv"
+		}
+		if first == nil {
+			first = n.First
+		}
+	}
+	return prefix, first
 }
 
 // LanguageText is one language's variant of the free-text sender fields
@@ -318,6 +363,9 @@ type InvInfo struct {
 	// DueDays derives due_date = date + N days when due_date is not set
 	// explicitly. Kept in the resolved snapshot as provenance.
 	DueDays int `yaml:"due_days,omitempty" toml:"due_days"`
+	// ValidDays derives an offer's valid_until = date + N days when
+	// valid_until is not set explicitly.
+	ValidDays int `yaml:"valid_days,omitempty" toml:"valid_days"`
 }
 
 // DocNumber is an invoice/quote number kept exactly as written. A plain
@@ -483,8 +531,21 @@ func decodeInto(cfg *Config, path string) error {
 	if err != nil {
 		return err
 	}
+	return DecodeLayer(cfg, data, path, filepath.Dir(path))
+}
+
+// DecodeLayer decodes one config layer from data on top of cfg, exactly
+// like loading it from a file named name: the extension selects the
+// parser, and relative logo and font paths are resolved against dir. It
+// lets an approved copy of a definition, kept in the ledger, decode
+// like the original file.
+func DecodeLayer(cfg *Config, data []byte, name, dir string) error {
+	if len(data) > MaxFileSize {
+		return fmt.Errorf("config file too large (%d bytes, max %d)", len(data), MaxFileSize)
+	}
+	var err error
 	prev := [...]string{cfg.Logo, cfg.Font.Regular, cfg.Font.Bold}
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
 	case ".yaml", ".yml":
 		err = DecodeYAML(data, cfg)
@@ -505,7 +566,6 @@ func decodeInto(cfg *Config, path string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
 	for i, p := range []*string{&cfg.Logo, &cfg.Font.Regular, &cfg.Font.Bold} {
 		if *p != prev[i] && *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)

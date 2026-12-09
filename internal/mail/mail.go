@@ -76,38 +76,144 @@ type recipients struct {
 	envelope    []string
 }
 
+// Result describes an accepted message: its Message-ID and the bare
+// recipient addresses, for the ledger's delivery record.
+type Result struct {
+	MessageID string
+	To        []string
+	CC        []string
+	BCC       []string
+}
+
+// Timeouts of one SMTP session. A relay that accepts the connection but
+// never answers must not hold the ledger lock until the job deadline.
+var (
+	dialTimeout    = 30 * time.Second
+	sessionTimeout = 2 * time.Minute
+)
+
 // Send delivers the invoice PDF via the configured relay: to the
 // customer's address, carbon-copying cc (additional receivers from the
 // invoice definition) and bcc (audit copies from company.yaml). The
 // message carries a plain-text body and the base64-encoded PDF
 // attachment with the given filename. from is the fallback sender
 // address when the relay configures none (company.email).
-func Send(cfg *config.SMTPConfig, from, subject, body, filename string, attachment []byte, to, cc, bcc []string) error {
+func Send(cfg *config.SMTPConfig, from, subject, body, filename string, attachment []byte, to, cc, bcc []string) (Result, error) {
 	if err := Validate(cfg, from); err != nil {
-		return err
+		return Result{}, err
 	}
 	sender, err := senderAddress(cfg.From, from)
 	if err != nil {
-		return err
+		return Result{}, err
 	}
 	r, err := prepareRecipients(to, cc, bcc)
 	if err != nil {
+		return Result{}, err
+	}
+	msgID, err := messageID(sender.Address)
+	if err != nil {
+		return Result{}, err
+	}
+	msg, err := buildMessage(sender, subject, body, filename, attachment, r, msgID)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := deliver(cfg, sender.Address, r.envelope, msg); err != nil {
+		return Result{}, err
+	}
+	return Result{MessageID: msgID, To: bare(r.to), CC: bare(r.cc), BCC: bare(r.bcc)}, nil
+}
+
+// CheckRecipients parses every address the way Send does, so a typo in
+// a customer or cc address is found before a number is assigned, not
+// when the invoice is already issued.
+func CheckRecipients(to, cc, bcc []string) error {
+	_, err := prepareRecipients(to, cc, bcc)
+	return err
+}
+
+func bare(addrs []Address) []string {
+	out := make([]string, len(addrs))
+	for i, a := range addrs {
+		out[i] = a.Address
+	}
+	return out
+}
+
+// deliver runs one SMTP session with timeouts. With encryption
+// "starttls" the relay must offer STARTTLS: the invoice carries personal
+// data and bank details and is never sent in the clear because a relay
+// (or someone in between) left the extension out.
+func deliver(cfg *config.SMTPConfig, from string, envelope []string, msg []byte) error {
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	dialer := &net.Dialer{Timeout: dialTimeout}
+	tlsConfig := &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}
+	var (
+		conn net.Conn
+		err  error
+	)
+	if cfg.Encryption == "tls" {
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
+	} else {
+		conn, err = dialer.Dial("tcp", addr)
+	}
+	if err != nil {
+		return fmt.Errorf("could not reach the SMTP relay %s: %v", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
 		return err
 	}
-	msg, err := buildMessage(sender, subject, body, filename, attachment, r)
+	c, err := netsmtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		return fmt.Errorf("SMTP relay %s: %v", addr, err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.Hello(heloName(from)); err != nil {
+		return fmt.Errorf("SMTP relay %s: %v", addr, err)
+	}
+	if cfg.Encryption == "starttls" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return fmt.Errorf("the SMTP relay %s does not offer STARTTLS — refusing to send the invoice unencrypted (use encryption: tls, or none only for a trusted local relay)", addr)
+		}
+		if err := c.StartTLS(tlsConfig); err != nil {
+			return fmt.Errorf("STARTTLS with %s: %v", addr, err)
+		}
+	}
+	if cfg.Username != "" {
+		if err := c.Auth(netsmtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range envelope {
+		if err := c.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	data, err := c.Data()
 	if err != nil {
 		return err
 	}
+	if _, err := data.Write(msg); err != nil {
+		return err
+	}
+	if err := data.Close(); err != nil {
+		return err
+	}
+	_ = c.Quit() // the message is accepted; a failed QUIT changes nothing
+	return nil
+}
 
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	if cfg.Encryption == "tls" {
-		return sendImplicitTLS(cfg, addr, sender.Address, r.envelope, msg)
+// heloName is the name the client greets the relay with: the sender's
+// domain rather than net/smtp's "localhost", which some relays reject.
+func heloName(from string) string {
+	if at := strings.LastIndex(from, "@"); at >= 0 && at+1 < len(from) {
+		return from[at+1:]
 	}
-	var auth netsmtp.Auth
-	if cfg.Username != "" {
-		auth = netsmtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
-	}
-	return netsmtp.SendMail(addr, auth, sender.Address, r.envelope, msg)
+	return "localhost"
 }
 
 // senderAddress resolves the sender: smtp.from wins, falling back to
@@ -150,7 +256,7 @@ func prepareRecipients(to, cc, bcc []string) (recipients, error) {
 // plain-text body part and the base64-encoded PDF attachment. Headers
 // use RFC 2047 encoding where non-ASCII appears (company names with
 // umlauts, for instance).
-func buildMessage(sender Address, subject, body, filename string, attachment []byte, r recipients) ([]byte, error) {
+func buildMessage(sender Address, subject, body, filename string, attachment []byte, r recipients, msgID string) ([]byte, error) {
 	buf := &bytes.Buffer{}
 
 	fmt.Fprintf(buf, "From: %s\r\n", formatAddress(sender))
@@ -164,10 +270,6 @@ func buildMessage(sender Address, subject, body, filename string, attachment []b
 	// without appearing in it.
 	fmt.Fprintf(buf, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
 	fmt.Fprintf(buf, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
-	msgID, err := messageID(sender.Address)
-	if err != nil {
-		return nil, err
-	}
 	fmt.Fprintf(buf, "Message-ID: %s\r\n", msgID)
 	buf.WriteString("MIME-Version: 1.0\r\n")
 	fmt.Fprintf(buf, "Content-Type: %s\r\n\r\n", multipartContentType())
@@ -229,45 +331,6 @@ func setBoundary() {
 
 func multipartContentType() string {
 	return fmt.Sprintf("multipart/mixed;\r\n\tboundary=%q", boundary())
-}
-
-// sendImplicitTLS sends via an implicit TLS connection (smtps, e.g.
-// port 465): the whole SMTP session runs inside TLS.
-func sendImplicitTLS(cfg *config.SMTPConfig, addr, from string, envelope []string, msg []byte) error {
-	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: cfg.Host})
-	if err != nil {
-		return fmt.Errorf("could not reach the SMTP relay %s: %v", addr, err)
-	}
-	defer func() { _ = conn.Close() }()
-	c, err := netsmtp.NewClient(conn, cfg.Host)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = c.Quit() }()
-	if cfg.Username != "" {
-		if err := c.Auth(netsmtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
-			return err
-		}
-	}
-	if err := c.Mail(from); err != nil {
-		return err
-	}
-	for _, rcpt := range envelope {
-		if err := c.Rcpt(rcpt); err != nil {
-			return err
-		}
-	}
-	data, err := c.Data()
-	if err != nil {
-		return err
-	}
-	if _, err := data.Write(msg); err != nil {
-		return err
-	}
-	if err := data.Close(); err != nil {
-		return err
-	}
-	return nil
 }
 
 func joinAddresses(addrs []Address) string {

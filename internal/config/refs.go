@@ -196,6 +196,11 @@ func MarshalSnapshot(cfg *Config) ([]byte, error) {
 	snap := *cfg
 	snap.Schedule = nil
 	snap.Smtp = nil
+	// Definition-only settings: the ledger records which definition and
+	// number sequence a document came from.
+	snap.Kind = ""
+	snap.ID = ""
+	snap.Numbering = NumberingConfig{}
 	out, err := yaml.Marshal(&snap)
 	if err != nil {
 		return nil, err

@@ -228,16 +228,51 @@ func (s *Schedule) DuePeriods(anchor, now time.Time, generated map[string]bool) 
 	var due []Period
 	cur := anchor
 	current := s.PeriodOf(now)
-	for {
+	currentDay := current.Date.Format("2006-01-02")
+	// An anchor after the current period (a start date in the future)
+	// yields nothing. Days are compared as ISO strings, like
+	// appendIfDue does, so the anchor's and now's time zones cannot
+	// shift a period. The bound is a last guard against a schedule that
+	// never reaches the current period.
+	for i := 0; i < maxPeriods; i++ {
 		p := s.PeriodOf(cur)
-		if p.Key == current.Key {
-			appendIfDue(&due, p, now, start, end, generated)
+		if p.Key != current.Key && p.Date.Format("2006-01-02") > currentDay {
 			break
 		}
 		appendIfDue(&due, p, now, start, end, generated)
+		if p.Key == current.Key {
+			break
+		}
 		cur = s.nextAfter(cur)
 	}
 	return due
+}
+
+// maxPeriods bounds one enumeration: more than a century of daily
+// periods.
+const maxPeriods = 40000
+
+// Range returns the first and the last day of the period that contains
+// t: the service period a recurring invoice covers.
+func (s *Schedule) Range(t time.Time) (first, last time.Time) {
+	switch s.Every {
+	case "day":
+		first = midnight(t)
+		return first, first
+	case "week":
+		first = midnight(t).AddDate(0, 0, -weekdayOffsetFromSunday(t.Weekday()))
+		return first, first.AddDate(0, 0, 6)
+	case "month":
+		first = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
+		return first, first.AddDate(0, 1, -1)
+	case "quarter":
+		q := (int(t.Month())-1)/3 + 1
+		first = time.Date(t.Year(), time.Month((q-1)*3+1), 1, 0, 0, 0, 0, t.Location())
+		return first, first.AddDate(0, 3, -1)
+	default: // year: from the anniversary (start's month and day) for one year
+		first = s.PeriodOf(t).Date
+		return first, first.AddDate(1, 0, -1)
+	}
 }
 
 func appendIfDue(due *[]Period, p Period, now, start, end time.Time, generated map[string]bool) {
