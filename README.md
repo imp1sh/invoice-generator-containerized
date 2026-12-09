@@ -735,21 +735,20 @@ kubectl logs -f job.batch/invoice-run-dry
 ```
 
 Manual commands run as one-off Jobs built from the CronJob, so image,
-volumes, environment and security settings stay identical.
-`kubectl create job --from` takes no arguments, so render the Job, set
-the arguments and create it:
+volumes, environment and security settings stay identical. The wrapper
+does the `kubectl` work:
 
 ```bash
-kubectl create job "invoice-issue-$(date +%s)" --from=cronjob/invoice-run \
-    --dry-run=client -o json \
-  | jq --arg d acme-relaunch \
-      '.spec.template.spec.containers[0].args = ["issue", $d] | .spec.backoffLimit = 0' \
-  | kubectl create -f -
+k8s/invoice.sh issue acme-relaunch
+k8s/invoice.sh run --dry-run
+k8s/invoice.sh send inv-2026-031
 ```
 
-The same works for `preview`, `send`, `void` and `ledger`. kubectl does
-not check whether the daily run is still going; the ledger lock makes
-the overlap safe.
+It finds the namespace from the CronJob, uses `KUBECONFIG` when it is
+set and otherwise asks which kubeconfig in `~/.kube` to use. kubectl
+does not check whether the daily run is still going; the ledger lock
+makes the overlap safe. The by-hand recipe is in
+[k8s/README.md](k8s/README.md).
 
 All manifests run as non-root (uid 1000, `fsGroup: 1000`), with a
 read-only root filesystem, `emptyDir` at `/tmp`, dropped capabilities

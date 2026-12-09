@@ -47,9 +47,30 @@ kubectl logs -f job.batch/invoice-run-dry
 ## Manual commands
 
 `invoice issue`, `preview`, `send`, `void` and `ledger` run as one-off
-Jobs built from the CronJob, so image, volumes, environment and
-security settings stay identical. `kubectl create job --from` takes no
-arguments, so render the Job, set the arguments and create it:
+Jobs built from the CronJob, so image, volumes, environment, security
+context and node placement stay identical. `k8s/invoice.sh` does the
+`kubectl` work for you:
+
+```bash
+k8s/invoice.sh preview acme-relaunch
+k8s/invoice.sh issue acme-relaunch
+k8s/invoice.sh run --dry-run
+k8s/invoice.sh send inv-2026-031
+k8s/invoice.sh void inv-2026-031 --reason "definition was wrong"
+k8s/invoice.sh ledger
+```
+
+The script finds the namespace from the CronJob's label (pass `-n` when
+the cluster runs more than one deployment). `KUBECONFIG` is used when it
+is set; otherwise the script asks which kubeconfig in `~/.kube` to use,
+so a workstation with several clusters cannot silently talk to the
+wrong one. A Job has `backoffLimit: 0` (a failure is shown, not
+retried) and is removed after an hour; the script follows its log and
+exits with the command's exit code. Such a Job may overlap the daily
+run: the ledger lock makes that safe.
+
+By hand — render the Job from the CronJob, replace its arguments,
+create it:
 
 ```bash
 JOB="invoice-issue-$(date +%s)"
@@ -59,9 +80,6 @@ kubectl create job "$JOB" --from=cronjob/invoice-run --dry-run=client -o json \
   | kubectl create -f -
 kubectl logs -f --pod-running-timeout=2m "job/$JOB"
 ```
-
-`backoffLimit: 0` shows a failed command instead of retrying it. Such a
-Job may overlap the daily run; the ledger lock makes that safe.
 
 ## Reference keys: how customers and products are referenced
 
