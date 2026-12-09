@@ -224,17 +224,43 @@ kubectl -n "$NAMESPACE" create job "$job" --from="$cronjob" --dry-run=client -o 
   kubectl create -f - >/dev/null
 echo "Job $NAMESPACE/$job: invoice $*" >&2
 
-# Follow the log until the container exits (the pod may first have to pull
-# the image), then report the Job's result.
-kubectl -n "$NAMESPACE" logs -f --pod-running-timeout=5m "job/$job" || true
+# A Job's true/false conditions, e.g. "Complete " or "Failed ".
+job_state() {
+  kubectl -n "$NAMESPACE" get job "$1" \
+    -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}' 2>/dev/null || true
+}
+
+# Wait for the Job's pod and for its container to start — the first run
+# may have to pull the image — then follow the log. Asking for the log
+# while the container is still being created is a server error, not the
+# command's output.
+pod=""
+container_state=""
+for ((i = 0; i < 300; i++)); do
+  pod="$(kubectl -n "$NAMESPACE" get pods -l "job-name=$job" \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]]; then
+    container_state="$(kubectl -n "$NAMESPACE" get pod "$pod" \
+      -o jsonpath='{.status.containerStatuses[0].state}' 2>/dev/null || true)"
+    case "$container_state" in
+      *running* | *terminated* | *ImagePull* | *ErrImagePull* | *CrashLoop* | *CreateContainerError*) break ;;
+    esac
+  else
+    case "$(job_state "$job")" in *Complete* | *Failed*) break ;; esac
+  fi
+  sleep 2
+done
+
+if [[ -n "$pod" ]]; then
+  kubectl -n "$NAMESPACE" logs -f "pod/$pod" || true
+fi
 
 for ((i = 0; i < 60; i++)); do
-  state="$(kubectl -n "$NAMESPACE" get job "$job" \
-    -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
-  case "$state" in
+  case "$(job_state "$job")" in
     *Complete*) exit 0 ;;
     *Failed*)
       echo "Job $job failed (see its log above)" >&2
+      [[ -n "$pod" ]] && echo "  kubectl -n $NAMESPACE describe pod $pod" >&2
       exit 1
       ;;
   esac
