@@ -160,14 +160,7 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 		}
 	}
 
-	loc := locale.Resolve(cfg.Language, locale.Formatting{
-		DateFmt:        cfg.Formatting.DateFmt,
-		DecimalSep:     cfg.Formatting.DecimalSep,
-		ThousandSep:    cfg.Formatting.ThousandSep,
-		CurrencySymbol: cfg.Formatting.CurrencySymbol,
-		CurrencyBefore: cfg.Formatting.CurrencyBefore,
-		CurrencySpace:  cfg.Formatting.CurrencySpace,
-	})
+	loc := cfg.Locale()
 	companyDir := src.Dir
 	if companyPath != "" {
 		companyDir = filepath.Dir(companyPath)
@@ -202,7 +195,7 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 // the time of supply) becomes its first and last day, and from/to are
 // checked as a pair. Dates may be written in the definition's language.
 func normalizeItemDates(cfg *config.Config) error {
-	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
+	loc := cfg.Locale()
 	day := func(s string) (time.Time, error) {
 		if t, err := time.Parse("2006-01-02", s); err == nil {
 			return t, nil

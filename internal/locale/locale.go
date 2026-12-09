@@ -77,15 +77,21 @@ type Locale struct {
 	ThousandSep      string
 	CurrencyPos      string // "before" or "after"
 	CurrencySpace    bool
+	// currencySymbol replaces the display symbol of the currency this
+	// locale formats (format.currency_symbol). A document has one
+	// currency and a Locale is resolved per document, so the override
+	// cannot reach another document.
+	currencySymbol string
 }
 
 // Formatting carries locale formatting overrides taken from a config file.
 // It mirrors the subset of config fields that resolveLocale-style code needs,
 // letting this package stay decoupled from the config package's YAML/TOML tags.
 type Formatting struct {
-	DateFmt        string
-	DecimalSep     string
-	ThousandSep    string
+	DateFmt     string
+	DecimalSep  string
+	ThousandSep string
+	// CurrencySymbol replaces the symbol of the document's currency.
 	CurrencySymbol string
 	CurrencyBefore *bool
 	CurrencySpace  *bool
@@ -232,27 +238,51 @@ func SupportedLanguages() []string {
 	return []string{"de", "en", "fr", "es", "it", "nl", "pt"}
 }
 
+// DefaultLanguage is the language of a document that names none.
+const DefaultLanguage = "de"
+
 // Get returns the locale for a language code, falling back to German
 // if the code is unknown.
 func Get(code string) *Locale {
-	if loc, ok := locales[normalizeLang(code)]; ok {
+	if loc, ok := locales[Normalize(code)]; ok {
 		return loc
 	}
-	return locales["de"]
+	return locales[DefaultLanguage]
 }
 
-// normalizeLang maps "EN", "en-US" or "de_DE" to the two-letter code.
-func normalizeLang(code string) string {
+// Normalize maps a language code as written in a definition — "EN",
+// "en-US", "de_DE" — to its lower-case language, the key of every
+// per-language lookup: the locale, language_overrides, the mail
+// template, the country names. An empty code is the default language.
+// The language need not be a supported one: a mail template may exist
+// for a language that has no built-in labels.
+func Normalize(code string) string {
 	code = strings.ToLower(strings.TrimSpace(code))
 	if i := strings.IndexAny(code, "-_"); i > 0 {
 		code = code[:i]
 	}
+	if code == "" {
+		return DefaultLanguage
+	}
 	return code
+}
+
+// Candidates lists the codes a per-language resource (a
+// language_overrides entry, a mail template) is looked up by, most
+// specific first: the code as written, then its normalized form. A
+// document in "en_US" finds an en_US resource before the en one, and a
+// resource kept under "en" serves "EN" and "en-GB" alike.
+func Candidates(code string) []string {
+	written := strings.TrimSpace(code)
+	if normalized := Normalize(code); written != "" && written != normalized {
+		return []string{written, normalized}
+	}
+	return []string{Normalize(code)}
 }
 
 // Supported reports whether code names one of the supported languages.
 func Supported(code string) bool {
-	_, ok := locales[normalizeLang(code)]
+	_, ok := locales[Normalize(code)]
 	return ok
 }
 
@@ -260,13 +290,10 @@ func Supported(code string) bool {
 // formatting overrides on top of it. The returned Locale is an
 // independent copy — mutating it never affects the shared base locale.
 func Resolve(language string, overrides Formatting) *Locale {
-	code := language
-	if code == "" {
-		code = "de"
-	}
-	base := Get(code)
+	base := Get(language)
 	loc := *base // clone
 	loc.nativeDateFormat = base.DateFormat
+	loc.currencySymbol = overrides.CurrencySymbol
 
 	if overrides.DateFmt != "" {
 		loc.DateFormat = overrides.DateFmt
@@ -289,15 +316,6 @@ func Resolve(language string, overrides Formatting) *Locale {
 	}
 
 	return &loc
-}
-
-// RegisterCurrencySymbol overrides (or adds) the display symbol for a
-// currency code, e.g. to support a project-specific formatting override.
-func RegisterCurrencySymbol(code, symbol string) {
-	if code == "" || symbol == "" {
-		return
-	}
-	currencySymbols[strings.ToUpper(strings.TrimSpace(code))] = symbol
 }
 
 // countryNames maps common ISO 3166-1 alpha-2 codes to their localized
@@ -354,7 +372,7 @@ func CountryName(code, lang string) string {
 	if code == "" {
 		return ""
 	}
-	if names, ok := countryNames[normalizeLang(lang)]; ok {
+	if names, ok := countryNames[Normalize(lang)]; ok {
 		if name, ok := names[code]; ok {
 			return name
 		}
@@ -426,7 +444,10 @@ func PriceDecimals(f float64) int {
 }
 
 func (l *Locale) formatMoney(f float64, decimals int, currencyCode string) string {
-	sym := CurrencySymbol(currencyCode)
+	sym := l.currencySymbol
+	if sym == "" {
+		sym = CurrencySymbol(currencyCode)
+	}
 	num := l.FormatNumber(f, decimals)
 	if l.CurrencyPos == "before" && strings.HasPrefix(num, "-") {
 		// "-$50.00", not "$-50.00"

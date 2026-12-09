@@ -147,9 +147,6 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	if curr == "" {
 		curr = "EUR"
 	}
-	if cfg.Formatting.CurrencySymbol != "" {
-		locale.RegisterCurrencySymbol(curr, cfg.Formatting.CurrencySymbol)
-	}
 
 	// Tax calculations
 	netTotal := config.CalcNet(cfg.Items)

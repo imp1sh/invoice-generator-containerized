@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -156,6 +158,25 @@ type LanguageText struct {
 	OfferTerms    string `yaml:"offer_terms,omitempty" toml:"offer_terms"`
 }
 
+// languageText is the language_overrides entry for the document's
+// language. The code as written wins (a regional en_US entry), then the
+// normalized code, then any entry whose key normalizes to it ("EN"), in
+// key order so that two such keys never decide at random.
+func (c *Config) languageText() (LanguageText, bool) {
+	for _, code := range locale.Candidates(c.Language) {
+		if lt, ok := c.LanguageOverrides[code]; ok {
+			return lt, true
+		}
+	}
+	want := locale.Normalize(c.Language)
+	for _, key := range slices.Sorted(maps.Keys(c.LanguageOverrides)) {
+		if locale.Normalize(key) == want {
+			return c.LanguageOverrides[key], true
+		}
+	}
+	return LanguageText{}, false
+}
+
 // ApplyLanguageOverrides layers the language_overrides entry for the
 // invoice's effective language over the resolved config: the sender
 // maintains one canonical text per language instead of repeating it in
@@ -163,14 +184,7 @@ type LanguageText struct {
 // before validation and rendering — the language block is therefore
 // authoritative for these three fields in that language.
 func ApplyLanguageOverrides(cfg *Config) {
-	if len(cfg.LanguageOverrides) == 0 {
-		return
-	}
-	code := cfg.Language
-	if code == "" {
-		code = "de"
-	}
-	lt, ok := cfg.LanguageOverrides[code]
+	lt, ok := cfg.languageText()
 	if !ok {
 		return
 	}
@@ -554,6 +568,23 @@ type FmtCfg struct {
 	CurrencySymbol string `yaml:"currency_symbol" toml:"currency_symbol"`
 	CurrencyBefore *bool  `yaml:"currency_before" toml:"currency_before"`
 	CurrencySpace  *bool  `yaml:"currency_space" toml:"currency_space"`
+}
+
+// Locale is the locale the document is formatted in: its language with
+// the format: overrides on top. The renderers, the e-invoice and the
+// mail body all take it from here, so one document reads the same
+// everywhere — in a resend too, which renders nothing. The result
+// belongs to this document alone: nothing in it is shared between
+// documents.
+func (c *Config) Locale() *locale.Locale {
+	return locale.Resolve(c.Language, locale.Formatting{
+		DateFmt:        c.Formatting.DateFmt,
+		DecimalSep:     c.Formatting.DecimalSep,
+		ThousandSep:    c.Formatting.ThousandSep,
+		CurrencySymbol: c.Formatting.CurrencySymbol,
+		CurrencyBefore: c.Formatting.CurrencyBefore,
+		CurrencySpace:  c.Formatting.CurrencySpace,
+	})
 }
 
 // ============================================================

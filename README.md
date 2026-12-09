@@ -256,7 +256,8 @@ offer_terms: "To accept this offer, simply reply to this email."
 # Per-language variants of the free-text sender fields above (and the
 # §19 notice): a document in that language carries these texts — on the
 # PDF, in the mail body and in the e-invoice — without repeating them in
-# every definition. Empty fields keep the default above.
+# every definition. Empty fields keep the default above. The key is the
+# language code: a document in `en_US`, `EN` or `en-GB` finds `en` too.
 language_overrides:
   en:
     payment_terms: "Payable within 14 days of the invoice date."
@@ -279,6 +280,9 @@ format:                       # optional overrides of the language defaults
   decimal_separator: ","
   thousand_separator: "."
   date: "02.01.2006"
+  # currency_symbol: "EUR"    # replaces the symbol of the invoice's currency
+  # currency_before: false    # the symbol before (true) or after the amount
+  # currency_space: true      # a space between the amount and the symbol
 ```
 
 ### `customers/<name>.yaml` — one file per customer
@@ -518,7 +522,9 @@ Offers use their own templates, `mail/offer/<language>.tmpl` — never an
 invoice template, which may well ask for payment. The template matching
 the document's effective language is used; without a matching file the
 built-in localized body is the fallback, so adding templates is
-incremental. A template that exists but cannot be parsed or executed
+incremental. A language written with a region (`en_US`, `en-GB`) or in
+capitals (`EN`) uses a template of exactly that name if there is one
+(`mail/en_US.tmpl`) and `mail/en.tmpl` otherwise. A template that exists but cannot be parsed or executed
 fails the delivery (the document stays issued and the next run retries).
 
 Templates use Go's text/template syntax — placeholders and, at most, a
@@ -837,7 +843,9 @@ to it. A failed upload is a warning — the document is issued either way.
 NOK, DKK, PLN, CZK, HUF, TRY, INR, BRL, AUD, CAD, NZD, MXN, ZAR, KRW,
 THB and more. The `language:` field sets the decimal/thousand
 separators, currency position and date format; override individually
-under `format:`.
+under `format:`. The code may be written `en`, `EN`, `en_US` or `en-GB`:
+the region is ignored for the labels and formats, and a document without
+a language is German. `format:` applies to its own document only.
 
 ## Project structure
 

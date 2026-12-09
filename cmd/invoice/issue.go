@@ -677,14 +677,7 @@ func (s *session) redeliver(e *ledger.Entry) error {
 	if err := validateMailDelivery(cfg); err != nil {
 		return err
 	}
-	loc := locale.Resolve(cfg.Language, locale.Formatting{
-		DateFmt:        cfg.Formatting.DateFmt,
-		DecimalSep:     cfg.Formatting.DecimalSep,
-		ThousandSep:    cfg.Formatting.ThousandSep,
-		CurrencySymbol: cfg.Formatting.CurrencySymbol,
-		CurrencyBefore: cfg.Formatting.CurrencyBefore,
-		CurrencySpace:  cfg.Formatting.CurrencySpace,
-	})
+	loc := cfg.Locale()
 	companyDir := ""
 	if companyPath != "" {
 		companyDir = filepath.Dir(companyPath)

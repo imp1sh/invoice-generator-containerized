@@ -136,9 +136,6 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	if curr == "" {
 		curr = "EUR"
 	}
-	if cfg.Formatting.CurrencySymbol != "" {
-		locale.RegisterCurrencySymbol(curr, cfg.Formatting.CurrencySymbol)
-	}
 
 	net := config.CalcNet(cfg.Items)
 	tax := config.CalcTax(net, cfg.VAT)
@@ -249,13 +246,8 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	r, g, b := locale.ParseColor(cfg.Color)
 	color := fmt.Sprintf("#%02x%02x%02x", r, g, b)
 
-	lang := cfg.Language
-	if lang == "" {
-		lang = "de"
-	}
-
 	d := &TplData{
-		Lang:      lang,
+		Lang:      locale.Normalize(cfg.Language),
 		Color:     color,
 		ColorDark: locale.DarkenColor(color),
 		Title:     title,

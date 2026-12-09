@@ -484,3 +484,64 @@ func TestApplyLanguageOverridesDefaults(t *testing.T) {
 		t.Errorf("payment terms = %q, a missing language entry must leave the config untouched", cfg.PayTerms)
 	}
 }
+
+// The language is written in many forms, and the PDF is English for all
+// of them: the overrides must follow, whichever form the document or the
+// override key uses (B10).
+func TestApplyLanguageOverridesNormalizesTheLanguage(t *testing.T) {
+	text := func(s string) LanguageText { return LanguageText{PaymentTerms: s} }
+	cases := []struct {
+		name      string
+		language  string
+		overrides map[string]LanguageText
+		want      string
+	}{
+		{"region", "en_US", map[string]LanguageText{"en": text("en")}, "en"},
+		{"hyphenated region", "en-GB", map[string]LanguageText{"en": text("en")}, "en"},
+		{"upper case", "EN", map[string]LanguageText{"en": text("en")}, "en"},
+		{"padded", " en ", map[string]LanguageText{"en": text("en")}, "en"},
+		{"upper case key", "en", map[string]LanguageText{"EN": text("EN")}, "EN"},
+		{"regional key", "en", map[string]LanguageText{"en_US": text("en_US")}, "en_US"},
+		{"the code as written wins", "en_US", map[string]LanguageText{"en": text("en"), "en_US": text("en_US")}, "en_US"},
+		{"the normalized code beats a mere key match", "en_US", map[string]LanguageText{"en": text("en"), "EN": text("EN")}, "en"},
+		{"two matching keys: the first in key order", "en", map[string]LanguageText{"en_US": text("en_US"), "en-GB": text("en-GB")}, "en-GB"},
+		{"unset language is German", "", map[string]LanguageText{"DE": text("DE")}, "DE"},
+		{"another language", "fr_CA", map[string]LanguageText{"en": text("en")}, "base"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Language: tc.language, PayTerms: "base", LanguageOverrides: tc.overrides}
+			ApplyLanguageOverrides(cfg)
+			if cfg.PayTerms != tc.want {
+				t.Errorf("payment terms = %q, want %q", cfg.PayTerms, tc.want)
+			}
+		})
+	}
+}
+
+// Config.Locale is the one place a document's locale is built: the
+// language and every format: override, including the currency symbol.
+func TestConfigLocale(t *testing.T) {
+	before := true
+	cfg := &Config{
+		Language: "EN_us",
+		Formatting: FmtCfg{
+			DecimalSep:     ",",
+			CurrencySymbol: "US$",
+			CurrencyBefore: &before,
+		},
+	}
+	loc := cfg.Locale()
+	if loc.Labels.InvoiceTitle != "Invoice" {
+		t.Errorf("language: title = %q", loc.Labels.InvoiceTitle)
+	}
+	if got := loc.FormatCurrency(1234.5, "USD"); got != "US$1,234,50" {
+		t.Errorf("FormatCurrency = %q, want the decimal separator, position and symbol of the config", got)
+	}
+
+	// Another document with no overrides must not inherit any of it.
+	other := (&Config{Language: "en"}).Locale()
+	if got := other.FormatCurrency(1234.5, "USD"); got != "$1,234.50" {
+		t.Errorf("a second document's locale = %q, want the plain English one", got)
+	}
+}

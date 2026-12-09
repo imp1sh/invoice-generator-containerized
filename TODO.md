@@ -12,13 +12,10 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 |---|---|---|
 | S1 | High | NFS exports are ULA-wide; bank details/ledger can be tampered with |
 | A8 | Med | E-invoice conformance is claimed, not validated |
-| B10 | Med | Language codes are normalized in some places only |
 | A6 | Med | CLI handlers still exit the process; commands are not composable |
-| A7 | Med | Text/format resolution still split (B12 is its symptom) |
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| B12 | Low | `format.currency_symbol` leaks between documents |
 | B13 | Low | TOML `mail` handling |
 | B15 | Low | XML silently defaults a missing country to `DE` |
 | B16 | Low | Non-ASCII attachment filename encoding |
@@ -37,9 +34,9 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | B7 | Med | Re-rendering a snapshot wrote into the archive (overwrote the PDF or added a second entry with the same number). | ✅ Issued documents are immutable and never re-rendered; `preview` writes to `out/preview/` only |
 | B8 | Med | Explicit `price: 0`/`quantity: 0` counted as unset and took the catalogue values. | ✅ `priceSet`/`quantitySet`; `TestResolveExplicitZeroAndProductRef` |
 | B9 | Med | The issue date was not required; an undated invoice was generated and mailed. | ✅ The issue date is assigned when the number is claimed; definitions reject `invoice.number`/`invoice.date` |
-| B10 | Med | `language_overrides` was applied before `-lang`; `EN`/`en-US` was normalized for the PDF but not for overrides or the mail template. | ◐ `-lang` is gone. Still open: normalize the language code once (e.g. `locale.Normalize`) before overrides and the mail template path. `ApplyLanguageOverrides` and `mailLanguage` use the raw value; `locale.Get` normalizes |
+| B10 | Med | `language_overrides` was applied before `-lang`; `EN`/`en-US` was normalized for the PDF but not for overrides or the mail template. | ✅ `-lang` is gone. `locale.Normalize` is the one normalization (case, region, unset = German); `language_overrides` and the mail template look a language up as written first, then normalized (`locale.Candidates`), so a working `mail/en_US.tmpl` keeps working and `mail/en.tmpl` is found too. An unset language is now German for the country names as well (they printed the bare code). `TestCLILanguageFormsShareTheEnglishTexts`, `TestApplyLanguageOverridesNormalizesTheLanguage`, `TestNormalize` |
 | B11 | Med | Quotes shared the invoice number sequence. | ✅ One sequence per kind (`inv`/`off`), and every claim counts |
-| B12 | Low | `format.currency_symbol` is stored in a process-global map and leaks into later documents; `send` never applies it. | ☐ Pass the symbol through `locale` per document instead of `RegisterCurrencySymbol` (`locale.go`, `render.go`, `pdfgen.go`) |
+| B12 | Low | `format.currency_symbol` is stored in a process-global map and leaks into later documents; `send` never applies it. | ✅ The symbol is part of the per-document `Locale`; `RegisterCurrencySymbol` and the global write are gone, and a resend builds the same locale. `TestCLICurrencySymbolStaysWithItsDocument`, `TestCurrencySymbolStaysWithItsDocument` |
 | B13 | Low | TOML `mail = true` is rejected; `[mail] cc = […]` sends nothing but is recorded as a delivery request. | ☐ Add `UnmarshalTOML` for `MailRequest`, or reject `mail` in TOML with a clear error |
 | B14 | Low | `run-due -o x.pdf` made every invoice overwrite one file. | ✅ `issue`/`run` accept no output path; names are derived from the number |
 | B15 | Low | The e-invoice silently fills in `DE` for a missing seller/buyer country while the PDF shows none. | ☐ Make a missing country a configuration error (or omit the address consistently) in `zugferd.go` |
@@ -56,7 +53,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A4 | Med | Issuing and reproducing shared one command, distinguished by a config field. | ✅ `issue` vs `preview`; issued documents are never re-rendered |
 | A5 | Med | "Byte-for-byte reproducible" was overclaimed. | ✅ The issued PDF is the artifact and its SHA-256 is recorded; snapshots are records, not sources |
 | A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ◐ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. ☐ Command handlers still call `os.Exit`; make them return errors |
-| A7 | Med | Which config values apply was spread across layering, overrides and global state. | ◐ `buildDocument` is the single resolve step. ☐ `ApplyLanguageOverrides` is still separate and `format.currency_symbol` is global (B10, B12) |
+| A7 | Med | Which config values apply was spread across layering, overrides and global state. | ✅ `buildDocument` is the single resolve step; the language overrides use the same language resolution as the locale (B10), and `Config.Locale()` is the one place that builds a document's locale (it replaces five hand-copied `locale.Formatting` blocks in production code, three of which left fields out). No formatting state is global any more (B12) |
 | A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ☐ Add a CI check with Mustang or veraPDF over fixture invoices. The new BG-14/BG-26/BT-22 output has only unit tests, no external schema/schematron validation |
 | A9 | Med | Model gaps: backdated catch-ups, no service period, one VAT rate, no credit notes. | ◐ Catch-ups are dated on the issue day; items carry their date of service (BG-26/BG-14, `schedule.arrears`). ☐ Credit notes/cancellations; several VAT rates per document |
 | A10 | Low | The dependency-freshness gate turns `main` red on unrelated upstream releases (twice this week). | ✅ `scripts/check-deps-fresh.sh` moved out of `ci.yml` into the scheduled `deps.yml`; Dependabot still opens the PRs |
@@ -91,9 +88,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 The review's probes were ad-hoc; the fixed findings now have permanent
 tests (`go test ./...`, `go test -race ./...`). For the open ones:
 
-- B10: a definition with `language: en_US` — the PDF is English,
-  `language_overrides.en` is missed, `mail/en_US.tmpl` is not found.
-- B12: two documents in one `run` with different `format.currency_symbol`.
 - B13: a TOML definition with `mail = true`; and `[mail] cc = […]`
   alone (recorded as `deliver: true`, nothing sent).
 - B15: an e-invoice with an empty `company.country`/`customer.country`

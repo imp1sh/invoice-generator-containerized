@@ -136,7 +136,7 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 			return nil, fmt.Errorf("items[%d].price must not be negative in an e-invoice (EN 16931 BR-27); use a negative quantity for a credit line", i+1)
 		}
 	}
-	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
+	loc := cfg.Locale()
 	issueDate, err := convertDate(loc, "date", cfg.Invoice.Date)
 	if err != nil {
 		return nil, err

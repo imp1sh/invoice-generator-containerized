@@ -154,16 +154,100 @@ func TestCurrencySymbol(t *testing.T) {
 	}
 }
 
-func TestRegisterCurrencySymbol(t *testing.T) {
-	RegisterCurrencySymbol("XTS", "T$")
-	if sym := CurrencySymbol("xts"); sym != "T$" {
-		t.Errorf("registered symbol not honored, got %q", sym)
+// format.currency_symbol belongs to the document's locale: resolving
+// one document's locale must not change how another one prints the same
+// currency, in either order (B12).
+func TestCurrencySymbolOverrideIsPerLocale(t *testing.T) {
+	custom := Resolve("de", Formatting{CurrencySymbol: "Euro"})
+	plain := Resolve("de", Formatting{})
+
+	if got := custom.FormatCurrency(85, "EUR"); got != "85,00 Euro" {
+		t.Errorf("custom FormatCurrency = %q, want %q", got, "85,00 Euro")
 	}
-	// no-ops must not panic or clear existing entries
-	RegisterCurrencySymbol("", "X")
-	RegisterCurrencySymbol("XTS", "")
-	if sym := CurrencySymbol("xts"); sym != "T$" {
-		t.Errorf("no-op RegisterCurrencySymbol calls must not overwrite, got %q", sym)
+	if got := custom.FormatPrice(0.125, "EUR"); got != "0,125 Euro" {
+		t.Errorf("custom FormatPrice = %q, want %q", got, "0,125 Euro")
+	}
+	if got := plain.FormatCurrency(85, "EUR"); got != "85,00 €" {
+		t.Errorf("a locale without the override printed %q, want %q", got, "85,00 €")
+	}
+	if got := Get("de").FormatCurrency(85, "EUR"); got != "85,00 €" {
+		t.Errorf("the shared base locale changed: %q", got)
+	}
+	if got := CurrencySymbol("EUR"); got != "€" {
+		t.Errorf("the symbol table changed: %q", got)
+	}
+
+	// A negative amount keeps the sign in front of a leading symbol.
+	before := true
+	us := Resolve("en", Formatting{CurrencySymbol: "US$", CurrencyBefore: &before})
+	if got := us.FormatCurrency(-50, "USD"); got != "-US$50.00" {
+		t.Errorf("negative amount with a custom symbol = %q", got)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	cases := map[string]string{
+		"en":      "en",
+		"EN":      "en",
+		"en-US":   "en",
+		"en_US":   "en",
+		"de_DE":   "de",
+		" Fr ":    "fr",
+		"pt-BR":   "pt",
+		"sv":      "sv", // unsupported languages stay themselves
+		"":        "de", // unset means the default language
+		"   ":     "de",
+		"zh-Hant": "zh",
+	}
+	for in, want := range cases {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCandidates(t *testing.T) {
+	cases := map[string][]string{
+		"en":      {"en"},
+		"en_US":   {"en_US", "en"},
+		"EN":      {"EN", "en"},
+		" en-GB ": {"en-GB", "en"},
+		"":        {"de"},
+		"  ":      {"de"},
+		"sv":      {"sv"},
+	}
+	for in, want := range cases {
+		got := Candidates(in)
+		if len(got) != len(want) {
+			t.Errorf("Candidates(%q) = %q, want %q", in, got, want)
+			continue
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("Candidates(%q) = %q, want %q", in, got, want)
+				break
+			}
+		}
+	}
+}
+
+// A language written in any common form picks the same locale and
+// country names — and an unset one is German everywhere, not German for
+// the labels and unnamed for the country.
+func TestLanguageFormsAgree(t *testing.T) {
+	for _, code := range []string{"en", "EN", "en-US", "en_US", " en "} {
+		if got := Resolve(code, Formatting{}).Labels.InvoiceTitle; got != "Invoice" {
+			t.Errorf("Resolve(%q) title = %q", code, got)
+		}
+		if !Supported(code) {
+			t.Errorf("Supported(%q) = false", code)
+		}
+		if got := CountryName("DE", code); got != "Germany" {
+			t.Errorf("CountryName(DE, %q) = %q, want Germany", code, got)
+		}
+	}
+	if got := CountryName("DE", ""); got != "Deutschland" {
+		t.Errorf("CountryName(DE, \"\") = %q: an unset language is German, like its labels", got)
 	}
 }
 

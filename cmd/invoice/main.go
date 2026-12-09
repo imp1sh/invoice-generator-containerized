@@ -428,45 +428,45 @@ type mailTemplateData struct {
 // becomes part of a template path: no path separators or dots.
 var languagePattern = regexp.MustCompile(`^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$`)
 
-// mailLanguage normalizes the document language exactly like the locale
-// resolution does: an unset language means German, the tool's default.
-func mailLanguage(language string) string {
-	if language == "" {
-		return "de"
-	}
-	return language
-}
-
 // mailBodyTemplate renders mail/<language>.tmpl (mail/offer/<language>.tmpl
-// for an offer) from the company volume. It returns "" when the file
-// does not exist — the caller then falls back to the built-in localized
-// body. A template that exists but cannot be parsed or executed fails
-// the delivery: a broken template must never silently send a
-// half-filled mail.
+// for an offer) from the company volume. The language is looked up as
+// written first and then normalized (locale.Candidates): a document in
+// "en_US" uses mail/en_US.tmpl if there is one, else mail/en.tmpl. It
+// returns "" when no file exists — the caller then falls back to the
+// built-in localized body. A template that exists but cannot be parsed
+// or executed fails the delivery: a broken template must never silently
+// send a half-filled mail.
 func mailBodyTemplate(companyDir string, docType config.DocType, language string, data mailTemplateData) (string, error) {
-	if companyDir == "" || !languagePattern.MatchString(language) {
+	if companyDir == "" {
 		return "", nil
 	}
-	path := filepath.Join(companyDir, "mail", language+".tmpl")
+	dir := filepath.Join(companyDir, "mail")
 	if docType == config.DocQuote {
-		path = filepath.Join(companyDir, "mail", "offer", language+".tmpl")
+		dir = filepath.Join(dir, "offer")
 	}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+	for _, code := range locale.Candidates(language) {
+		if !languagePattern.MatchString(code) {
+			continue // never part of a path
+		}
+		path := filepath.Join(dir, code+".tmpl")
+		b, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("reading the mail template %s: %w", path, err)
+		}
+		tmpl, err := template.New(path).Parse(string(b))
+		if err != nil {
+			return "", fmt.Errorf("parsing the mail template %s: %w", path, err)
+		}
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, data); err != nil {
+			return "", fmt.Errorf("executing the mail template %s: %w", path, err)
+		}
+		return buf.String(), nil
 	}
-	if err != nil {
-		return "", fmt.Errorf("reading the mail template %s: %w", path, err)
-	}
-	tmpl, err := template.New(path).Parse(string(b))
-	if err != nil {
-		return "", fmt.Errorf("parsing the mail template %s: %w", path, err)
-	}
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("executing the mail template %s: %w", path, err)
-	}
-	return buf.String(), nil
+	return "", nil
 }
 
 // mailInvoice sends the issued PDF to the customer. The body comes from
@@ -500,7 +500,7 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 	// localized body is the fallback. The template can only change the
 	// words — the document data it interpolates is the same.
 	data := mailTemplateData{
-		Language:        mailLanguage(cfg.Language),
+		Language:        locale.Normalize(cfg.Language),
 		Title:           title,
 		InvoiceNumber:   string(cfg.Invoice.Number),
 		InvoiceDate:     loc.FormatDate(dateValue),
@@ -524,7 +524,7 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 	} else {
 		data.PaymentTerms, data.PaymentMethod = cfg.PayTerms, cfg.PayMethod
 	}
-	body, err := mailBodyTemplate(companyDir, docType, data.Language, data)
+	body, err := mailBodyTemplate(companyDir, docType, cfg.Language, data)
 	if err != nil {
 		return mail.Result{}, err
 	}
@@ -902,7 +902,7 @@ func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 // normalizeDates rewrites the dates a definition may carry to ISO 8601
 // using the config's own language and format.
 func normalizeDates(cfg *config.Config) {
-	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
+	loc := cfg.Locale()
 	for _, d := range []*string{&cfg.Invoice.Date, &cfg.Invoice.DueDate, &cfg.Invoice.ValidUntil} {
 		if strings.TrimSpace(*d) == "" {
 			continue

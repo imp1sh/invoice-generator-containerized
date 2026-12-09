@@ -22,6 +22,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/imp1sh/invoice-generator-containerized/internal/config"
 	"github.com/imp1sh/invoice-generator-containerized/internal/ledger"
 )
 
@@ -576,6 +577,103 @@ language_overrides:
 	body := mailTextBody(t, relay.messages()[0])
 	if !strings.Contains(body, "Payable within 14 days of the invoice date.") || strings.Contains(body, "Zahlbar") {
 		t.Errorf("mail body: %q", body)
+	}
+}
+
+// en_US, EN and en-GB all make an English PDF, so they all get the
+// English sender texts and the English mail template (B10) — and a
+// template written for the region itself still comes first.
+func TestCLILanguageFormsShareTheEnglishTexts(t *testing.T) {
+	requireFonts(t)
+	const override = "Payable within 14 days of the invoice date."
+	issue := func(t *testing.T, language string, templates map[string]string) (paymentTerms, body string) {
+		t.Helper()
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay.ln.Addr().String(), "language: \""+language+"\"\n"+mailedInvoice)
+		appendCompany(t, data, "\nlanguage_overrides:\n  en:\n    payment_terms: \""+override+"\"\n")
+		for lang, content := range templates {
+			writeMailTemplate(t, data, lang, content)
+		}
+		mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("the relay received %d messages, want 1", len(msgs))
+		}
+		// The snapshot repeats the whole language_overrides block, so its
+		// text says nothing: what counts is the effective payment_terms.
+		var snapshot config.Config
+		if err := config.DecodeYAML([]byte(readFile(t, outFile(t, data, "*.yaml"))), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.PayTerms, mailTextBody(t, msgs[0])
+	}
+
+	for _, language := range []string{"en_US", "EN", "en-GB"} {
+		t.Run(language, func(t *testing.T) {
+			terms, body := issue(t, language, map[string]string{
+				"en": "EN-TEMPLATE {{ .InvoiceNumber }} [{{ .Language }}] {{ .PaymentTerms }}\n",
+			})
+			if terms != override {
+				t.Errorf("the English override did not apply: payment_terms = %q", terms)
+			}
+			if want := "EN-TEMPLATE " + num("inv", 1) + " [en] " + override; !strings.Contains(body, want) {
+				t.Errorf("mail/en.tmpl was not used with the English texts: %q", body)
+			}
+		})
+	}
+	t.Run("a regional template comes first", func(t *testing.T) {
+		_, body := issue(t, "en_US", map[string]string{"en_US": "US-TEMPLATE\n", "en": "EN-TEMPLATE\n"})
+		if !strings.Contains(body, "US-TEMPLATE") || strings.Contains(body, "EN-TEMPLATE") {
+			t.Errorf("body: %q", body)
+		}
+	})
+}
+
+// format.currency_symbol belongs to its document. Two documents issued
+// by one process each print their own symbol — in the mail body and in a
+// later resend, which renders nothing (B12).
+func TestCLICurrencySymbolStaysWithItsDocument(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	// "acme-invoice" sorts first and sets the symbol; "other-invoice"
+	// does not and must not inherit it.
+	dir, data, env := mailDataDir(t, relay.ln.Addr().String(), "format:\n  currency_symbol: \"Euro \"\n"+mailedInvoice)
+	writeDefinition(t, data, "other-invoice", mailedInvoice)
+	mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice", "other-invoice")
+	custom, plain := num("inv", 1), num("inv", 2)
+
+	totalOf := func(t *testing.T, msg string) string {
+		t.Helper()
+		for _, line := range strings.Split(mailTextBody(t, msg), "\n") {
+			if strings.HasPrefix(line, "Total: ") {
+				return strings.TrimSpace(strings.TrimPrefix(line, "Total: "))
+			}
+		}
+		t.Fatalf("the mail has no total:\n%s", mailTextBody(t, msg))
+		return ""
+	}
+	issued := relay.messages()
+	if len(issued) != 2 {
+		t.Fatalf("the relay received %d messages, want 2", len(issued))
+	}
+	if got := totalOf(t, issued[0]); got != "Euro 89.00" {
+		t.Errorf("%s: total %q, want its own symbol", custom, got)
+	}
+	if got := totalOf(t, issued[1]); got != "€89.00" {
+		t.Errorf("%s: total %q, want the standard symbol (the other document's symbol leaked)", plain, got)
+	}
+
+	mustRun(t, dir, env, "send", custom)
+	mustRun(t, dir, env, "send", plain)
+	resent := relay.messages()
+	if len(resent) != 4 {
+		t.Fatalf("the relay received %d messages, want 4", len(resent))
+	}
+	if got := totalOf(t, resent[2]); got != "Euro 89.00" {
+		t.Errorf("%s resent: total %q, want the symbol it was issued with", custom, got)
+	}
+	if got := totalOf(t, resent[3]); got != "€89.00" {
+		t.Errorf("%s resent: total %q, want the standard symbol", plain, got)
 	}
 }
 

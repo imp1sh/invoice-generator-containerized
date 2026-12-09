@@ -56,15 +56,38 @@ func sampleConfig() *config.Config {
 	}
 }
 
-func resolveLoc(cfg *config.Config) *locale.Locale {
-	return locale.Resolve(cfg.Language, locale.Formatting{
-		DateFmt:        cfg.Formatting.DateFmt,
-		DecimalSep:     cfg.Formatting.DecimalSep,
-		ThousandSep:    cfg.Formatting.ThousandSep,
-		CurrencySymbol: cfg.Formatting.CurrencySymbol,
-		CurrencyBefore: cfg.Formatting.CurrencyBefore,
-		CurrencySpace:  cfg.Formatting.CurrencySpace,
-	})
+func resolveLoc(cfg *config.Config) *locale.Locale { return cfg.Locale() }
+
+// format.currency_symbol belongs to its document: a second document in
+// the same process prints the standard symbol again (B12).
+func TestCurrencySymbolStaysWithItsDocument(t *testing.T) {
+	custom := sampleConfig()
+	custom.Formatting.CurrencySymbol = "Euro"
+	plain := sampleConfig()
+
+	d := PrepareTplData(custom, resolveLoc(custom), config.DocInvoice)
+	if d.GrossTotal != "Euro1,190.00" || d.Rows[0].Amt != "Euro850.00" {
+		t.Errorf("the document with the override prints %q / %q", d.GrossTotal, d.Rows[0].Amt)
+	}
+	d = PrepareTplData(plain, resolveLoc(plain), config.DocInvoice)
+	if d.GrossTotal != "€1,190.00" || d.Rows[0].Amt != "€850.00" {
+		t.Errorf("a later document prints %q / %q, want the standard symbol", d.GrossTotal, d.Rows[0].Amt)
+	}
+}
+
+// The language attribute is the language, however it was written.
+func TestHTMLLangIsNormalized(t *testing.T) {
+	for language, want := range map[string]string{"EN_us": "en", "de-DE": "de", "": "de"} {
+		cfg := sampleConfig()
+		cfg.Language = language
+		page, err := HTML(cfg, resolveLoc(cfg), config.DocInvoice, "", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(page, `<html lang="`+want+`">`) {
+			t.Errorf("language %q: the page lacks lang=%q", language, want)
+		}
+	}
 }
 
 func TestPrepareTplDataTotals(t *testing.T) {
