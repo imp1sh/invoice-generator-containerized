@@ -211,6 +211,16 @@ func checkDefinitionKeys(cfg *config.Config, def *config.Config) error {
 	if def != nil && cfg.Schedule != nil && def.Invoice.DueDate != "" {
 		errs = append(errs, errors.New("invoice.due_date: a recurring definition uses due_days — one fixed due date cannot fit every period"))
 	}
+	if def != nil && (def.Invoice.Offer != "" || def.Invoice.OfferDate != "") {
+		errs = append(errs, errors.New("invoice.offer: the offer of an invoice is recorded when it is issued — remove it"))
+	}
+	if def != nil {
+		for i, it := range def.Items {
+			if it.ProductRef != "" {
+				errs = append(errs, fmt.Errorf("items[%d].product_ref belongs to snapshots — reference the product with product: instead", i+1))
+			}
+		}
+	}
 	return errors.Join(errs...)
 }
 

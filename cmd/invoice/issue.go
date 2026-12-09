@@ -453,6 +453,7 @@ func (s *session) issueDocument(src *definitionSource, kind ledger.Kind, claim l
 	if doc.kind != kind {
 		return fmt.Errorf("%s: %s was claimed as %s, but the definition is now %s — void it with invoice void %s --reason \"…\"", src.Name, number, articleKind(kind), articleKind(doc.kind), number)
 	}
+	reportOfferDifferences(doc)
 	prefix, first := s.numbering.Sequence(string(kind))
 	if s.dryRun() {
 		if resume == nil {
@@ -750,6 +751,7 @@ func (s *session) preview(path string) error {
 		return err
 	}
 	fmt.Printf("Preview of %s (%s): %s\n", id, doc.kind, out.PDF)
+	reportOfferDifferences(doc)
 	if out.XML != "" {
 		fmt.Printf("E-invoice XML for validation (not embedded): %s\n", out.XML)
 	}

@@ -6,10 +6,13 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +35,10 @@ type document struct {
 	companyDir string
 	// definitionDir is where custom templates are looked up.
 	definitionDir string
+	// offerNumber and offerItems describe the offer an invoice is
+	// converted from, for the differences report.
+	offerNumber string
+	offerItems  []config.Item
 }
 
 // issueParams is what the ledger decides about a document.
@@ -92,8 +99,26 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 	if cfg.Language != "" && !locale.Supported(cfg.Language) {
 		fmt.Fprintf(os.Stderr, "Note: %s: unknown language %q, using German (supported: %s)\n", src.Name, cfg.Language, strings.Join(locale.SupportedLanguages(), ", "))
 	}
+	// An invoice converted from an offer bills the offered unit price of
+	// every product item that does not set its own price: a catalogue
+	// change after the offer must not reach the invoice.
+	var offer *config.Config
+	if p.offer != nil && kind == ledger.KindInvoice {
+		if offer, err = loadOfferSnapshot(dirs.Out, p.offer); err != nil {
+			return nil, fmt.Errorf("%s: %w", src.Name, err)
+		}
+	}
+	lockable := map[int]bool{}
+	for i, it := range cfg.Items {
+		if it.Product != "" && !it.HasPrice() {
+			lockable[i] = true
+		}
+	}
 	if err := config.Resolve(cfg, config.Dirs{Customers: dirs.Customers, Products: dirs.Products}); err != nil {
 		return nil, fmt.Errorf("%s: %w", src.Name, err)
+	}
+	if offer != nil {
+		lockOfferPrices(cfg.Items, lockable, offer.Items)
 	}
 
 	cfg.Invoice.Number = config.DocNumber(p.number)
@@ -132,7 +157,7 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 	if companyPath != "" {
 		companyDir = filepath.Dir(companyPath)
 	}
-	return &document{
+	doc := &document{
 		id:            id,
 		kind:          kind,
 		docType:       docType,
@@ -141,7 +166,141 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 		deliver:       deliver,
 		companyDir:    companyDir,
 		definitionDir: src.Dir,
-	}, nil
+	}
+	if offer != nil {
+		// The invoice names its offer: on the PDF, in the e-invoice
+		// (BT-22, through the notes) and in the snapshot.
+		cfg.Invoice.Offer, cfg.Invoice.OfferDate = p.offer.Claim.Number, p.offer.Claim.Date
+		ref := fmt.Sprintf(loc.Labels.OfferReference, p.offer.Claim.Number, loc.FormatDate(p.offer.Claim.Date))
+		if strings.TrimSpace(cfg.Notes) == "" {
+			cfg.Notes = ref
+		} else {
+			cfg.Notes = ref + "\n" + cfg.Notes
+		}
+		doc.offerNumber, doc.offerItems = p.offer.Claim.Number, offer.Items
+	}
+	return doc, nil
+}
+
+// loadOfferSnapshot reads the snapshot of an issued offer, after
+// checking it is still the one that was issued.
+func loadOfferSnapshot(outDir string, e *ledger.Entry) (*config.Config, error) {
+	if e.Issued == nil || e.Issued.Snapshot == "" {
+		return nil, fmt.Errorf("offer %s has no recorded snapshot", e.Claim.Number)
+	}
+	path := filepath.Join(outDir, e.Issued.Snapshot)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading the snapshot of offer %s: %w", e.Claim.Number, err)
+	}
+	if e.Issued.SnapshotSHA256 != "" {
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != e.Issued.SnapshotSHA256 {
+			return nil, fmt.Errorf("the snapshot of offer %s changed since it was issued (check it with invoice ledger verify)", e.Claim.Number)
+		}
+	}
+	cfg := &config.Config{}
+	if err := config.DecodeLayer(cfg, data, path, outDir); err != nil {
+		return nil, fmt.Errorf("snapshot of offer %s: %w", e.Claim.Number, err)
+	}
+	return cfg, nil
+}
+
+// lockOfferPrices sets the offered unit price on every lockable item:
+// matched by product, or by description for offers from before the
+// product was recorded.
+func lockOfferPrices(items []config.Item, lockable map[int]bool, offered []config.Item) {
+	byRef, byDesc := map[string]float64{}, map[string]float64{}
+	for _, it := range offered {
+		if _, seen := byRef[it.ProductRef]; it.ProductRef != "" && !seen {
+			byRef[it.ProductRef] = it.Price
+		}
+		if _, seen := byDesc[it.Description]; !seen {
+			byDesc[it.Description] = it.Price
+		}
+	}
+	for i := range items {
+		if !lockable[i] {
+			continue
+		}
+		if price, ok := byRef[items[i].ProductRef]; ok && items[i].ProductRef != "" {
+			items[i].Price = price
+		} else if price, ok := byDesc[items[i].Description]; ok {
+			items[i].Price = price
+		}
+	}
+}
+
+// offerDifferences lists how an invoice's items differ from its offer:
+// added and removed items, quantities, unit prices and the net total.
+func offerDifferences(offer, invoice []config.Item) []string {
+	type line struct {
+		name       string
+		qty, price float64
+	}
+	key := func(it config.Item) string {
+		if it.ProductRef != "" {
+			return "product:" + it.ProductRef
+		}
+		return "text:" + it.Description
+	}
+	collect := func(items []config.Item) ([]string, map[string]*line) {
+		var order []string
+		lines := map[string]*line{}
+		for _, it := range items {
+			k := key(it)
+			l, ok := lines[k]
+			if !ok {
+				l = &line{name: it.Description, price: it.Price}
+				lines[k] = l
+				order = append(order, k)
+			}
+			l.qty += it.Quantity
+		}
+		return order, lines
+	}
+	offerOrder, offered := collect(offer)
+	invoiceOrder, invoiced := collect(invoice)
+	var diffs []string
+	for _, k := range offerOrder {
+		o, i := offered[k], invoiced[k]
+		if i == nil {
+			diffs = append(diffs, fmt.Sprintf("%s: removed", o.name))
+			continue
+		}
+		if o.qty != i.qty {
+			diffs = append(diffs, fmt.Sprintf("%s: quantity %s -> %s", o.name, fmtNum(o.qty), fmtNum(i.qty)))
+		}
+		if o.price != i.price {
+			diffs = append(diffs, fmt.Sprintf("%s: unit price %.2f -> %.2f", o.name, o.price, i.price))
+		}
+	}
+	for _, k := range invoiceOrder {
+		if offered[k] == nil {
+			i := invoiced[k]
+			diffs = append(diffs, fmt.Sprintf("%s: added (%s x %.2f)", i.name, fmtNum(i.qty), i.price))
+		}
+	}
+	if before, after := config.CalcNet(offer), config.CalcNet(invoice); before != after {
+		diffs = append(diffs, fmt.Sprintf("net total %.2f -> %.2f", before, after))
+	}
+	return diffs
+}
+
+func fmtNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// reportOfferDifferences prints the differences between an invoice and
+// the offer it converts.
+func reportOfferDifferences(doc *document) {
+	if doc.offerNumber == "" {
+		return
+	}
+	diffs := offerDifferences(doc.offerItems, doc.cfg.Items)
+	if len(diffs) == 0 {
+		fmt.Printf("Same items and prices as %s\n", doc.offerNumber)
+		return
+	}
+	fmt.Printf("Differences to %s:\n  %s\n", doc.offerNumber, strings.Join(diffs, "\n  "))
 }
 
 // validateDocument checks the resolved document before it is rendered.

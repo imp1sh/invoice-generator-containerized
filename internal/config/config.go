@@ -24,21 +24,24 @@ import (
 // ============================================================
 
 type Config struct {
-	Logo       string    `yaml:"logo" toml:"logo"`
-	Language   string    `yaml:"language" toml:"language"`
-	Color      string    `yaml:"color" toml:"color"`
-	Currency   string    `yaml:"currency" toml:"currency"`
-	Company    Company   `yaml:"company" toml:"company"`
-	Customer   Customer  `yaml:"customer" toml:"customer"`
-	Invoice    InvInfo   `yaml:"invoice" toml:"invoice"`
-	Items      []Item    `yaml:"items" toml:"items"`
-	VAT        VATConfig `yaml:"vat" toml:"vat"`
-	Notice     string    `yaml:"notice" toml:"notice"`
-	Notes      string    `yaml:"notes" toml:"notes"`
-	PayTerms   string    `yaml:"payment_terms" toml:"payment_terms"`
-	PayMethod  string    `yaml:"payment_method" toml:"payment_method"`
-	Font       FontCfg   `yaml:"font" toml:"font"`
-	Formatting FmtCfg    `yaml:"format" toml:"format"`
+	Logo      string    `yaml:"logo" toml:"logo"`
+	Language  string    `yaml:"language" toml:"language"`
+	Color     string    `yaml:"color" toml:"color"`
+	Currency  string    `yaml:"currency" toml:"currency"`
+	Company   Company   `yaml:"company" toml:"company"`
+	Customer  Customer  `yaml:"customer" toml:"customer"`
+	Invoice   InvInfo   `yaml:"invoice" toml:"invoice"`
+	Items     []Item    `yaml:"items" toml:"items"`
+	VAT       VATConfig `yaml:"vat" toml:"vat"`
+	Notice    string    `yaml:"notice" toml:"notice"`
+	Notes     string    `yaml:"notes" toml:"notes"`
+	PayTerms  string    `yaml:"payment_terms" toml:"payment_terms"`
+	PayMethod string    `yaml:"payment_method" toml:"payment_method"`
+	// OfferTerms is printed on offers where invoices print the payment
+	// terms and method, e.g. how to accept the offer.
+	OfferTerms string  `yaml:"offer_terms,omitempty" toml:"offer_terms"`
+	Font       FontCfg `yaml:"font" toml:"font"`
+	Formatting FmtCfg  `yaml:"format" toml:"format"`
 	// Schedule marks an invoice definition as recurring: `invoice run-due`
 	// generates an invoice for every interval period that is due. Nil on
 	// one-shot definitions and resolved snapshots.
@@ -148,6 +151,7 @@ type LanguageText struct {
 	PaymentTerms  string `yaml:"payment_terms,omitempty" toml:"payment_terms"`
 	PaymentMethod string `yaml:"payment_method,omitempty" toml:"payment_method"`
 	Notice        string `yaml:"notice,omitempty" toml:"notice"`
+	OfferTerms    string `yaml:"offer_terms,omitempty" toml:"offer_terms"`
 }
 
 // ApplyLanguageOverrides layers the language_overrides entry for the
@@ -176,6 +180,9 @@ func ApplyLanguageOverrides(cfg *Config) {
 	}
 	if lt.Notice != "" {
 		cfg.Notice = lt.Notice
+	}
+	if lt.OfferTerms != "" {
+		cfg.OfferTerms = lt.OfferTerms
 	}
 }
 
@@ -340,9 +347,11 @@ func checkKnownKeys(node *yaml.Node, valid map[string]bool) error {
 }
 
 // customerYAMLKeys lists the yaml keys the Customer mapping accepts.
-func customerYAMLKeys() map[string]bool {
+func customerYAMLKeys() map[string]bool { return yamlKeys(reflect.TypeOf(Customer{})) }
+
+// yamlKeys lists the yaml keys a struct type accepts.
+func yamlKeys(t reflect.Type) map[string]bool {
 	keys := map[string]bool{}
-	t := reflect.TypeOf(Customer{})
 	for i := 0; i < t.NumField(); i++ {
 		tag := t.Field(i).Tag.Get("yaml")
 		if name, _, _ := strings.Cut(tag, ","); name != "" && name != "-" {
@@ -366,6 +375,10 @@ type InvInfo struct {
 	// ValidDays derives an offer's valid_until = date + N days when
 	// valid_until is not set explicitly.
 	ValidDays int `yaml:"valid_days,omitempty" toml:"valid_days"`
+	// Offer and OfferDate name the offer an invoice was converted from.
+	// Set when the document is issued; a definition never sets them.
+	Offer     string `yaml:"offer,omitempty" toml:"offer"`
+	OfferDate string `yaml:"offer_date,omitempty" toml:"offer_date"`
 }
 
 // DocNumber is an invoice/quote number kept exactly as written. A plain
@@ -420,6 +433,45 @@ type Item struct {
 	// the product's default details, e.g. "January 2026" under
 	// "Managed Hosting".
 	Comment string `yaml:"comment,omitempty" toml:"comment"`
+	// ProductRef records which product a resolved item came from, so an
+	// invoice converted from an offer can bill the offered price.
+	// Written by Resolve; a definition never sets it.
+	ProductRef string `yaml:"product_ref,omitempty" toml:"product_ref"`
+
+	// priceSet and quantitySet record that the YAML item set price or
+	// quantity explicitly: price: 0 is a free item, not a missing price.
+	priceSet    bool
+	quantitySet bool
+}
+
+// HasPrice reports whether the item set its price explicitly.
+func (it Item) HasPrice() bool { return it.priceSet || it.Price != 0 }
+
+// UnmarshalYAML decodes an item and records which of price and
+// quantity it sets. The keys are checked strictly here, because
+// yaml.v3's KnownFields does not reach into custom unmarshalers.
+func (it *Item) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("an item must be a mapping (line %d)", node.Line)
+	}
+	if err := checkKnownKeys(node, yamlKeys(reflect.TypeOf(Item{}))); err != nil {
+		return err
+	}
+	type alias Item // no methods: decodes the fields without recursing
+	var a alias
+	if err := node.Decode(&a); err != nil {
+		return err
+	}
+	*it = Item(a)
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		switch node.Content[i].Value {
+		case "price":
+			it.priceSet = true
+		case "quantity":
+			it.quantitySet = true
+		}
+	}
+	return nil
 }
 
 type FontCfg struct {

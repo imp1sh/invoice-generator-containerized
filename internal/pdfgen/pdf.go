@@ -543,14 +543,19 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 
 	// ========== PAYMENT NOTE ==========
 	// Plain sentence, no heading/box — bank details already live in the
-	// page footer, so this is just the terms (and method, if set).
-	if cfg.PayTerms != "" || cfg.PayMethod != "" {
-		payNote := cfg.PayTerms
-		if cfg.PayMethod != "" {
+	// page footer, so this is just the terms (and method, if set). An
+	// offer carries its own terms instead.
+	payTerms, payMethod := cfg.PayTerms, cfg.PayMethod
+	if docType == config.DocQuote {
+		payTerms, payMethod = cfg.OfferTerms, ""
+	}
+	if payTerms != "" || payMethod != "" {
+		payNote := payTerms
+		if payMethod != "" {
 			if payNote != "" {
 				payNote += " "
 			}
-			payNote += cfg.PayMethod + "."
+			payNote += payMethod + "."
 		}
 		payY := pdf.GetY() + 5
 		if payY > pageH-30 {

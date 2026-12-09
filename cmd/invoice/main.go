@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -403,8 +404,9 @@ type mailTemplateData struct {
 	InvoiceDate     string // formatted
 	DueDate         string // formatted; "" when the document has none
 	Total           string // formatted gross total
-	PaymentTerms    string
-	PaymentMethod   string
+	PaymentTerms    string // invoices only
+	PaymentMethod   string // invoices only
+	OfferTerms      string // offers only
 	Notes           string
 	CompanyName     string
 	CompanyAddress  string // single line: "Street, ZIP City, Country"
@@ -416,6 +418,10 @@ type mailTemplateData struct {
 	CustomerEmail   string
 }
 
+// languagePattern is what a language code must look like before it
+// becomes part of a template path: no path separators or dots.
+var languagePattern = regexp.MustCompile(`^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$`)
+
 // mailLanguage normalizes the document language exactly like the locale
 // resolution does: an unset language means German, the tool's default.
 func mailLanguage(language string) string {
@@ -425,16 +431,20 @@ func mailLanguage(language string) string {
 	return language
 }
 
-// mailBodyTemplate renders mail/<language>.tmpl from the company
-// volume. It returns "" when the file does not exist — the caller then
-// falls back to the built-in localized body. A template that exists but
-// cannot be parsed or executed fails the delivery: a broken template
-// must never silently send a half-filled mail.
-func mailBodyTemplate(companyDir, language string, data mailTemplateData) (string, error) {
-	if companyDir == "" {
+// mailBodyTemplate renders mail/<language>.tmpl (mail/offer/<language>.tmpl
+// for an offer) from the company volume. It returns "" when the file
+// does not exist — the caller then falls back to the built-in localized
+// body. A template that exists but cannot be parsed or executed fails
+// the delivery: a broken template must never silently send a
+// half-filled mail.
+func mailBodyTemplate(companyDir string, docType config.DocType, language string, data mailTemplateData) (string, error) {
+	if companyDir == "" || !languagePattern.MatchString(language) {
 		return "", nil
 	}
 	path := filepath.Join(companyDir, "mail", language+".tmpl")
+	if docType == config.DocQuote {
+		path = filepath.Join(companyDir, "mail", "offer", language+".tmpl")
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -489,8 +499,6 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 		InvoiceNumber:   string(cfg.Invoice.Number),
 		InvoiceDate:     loc.FormatDate(dateValue),
 		Total:           loc.FormatCurrency(gross, curr),
-		PaymentTerms:    cfg.PayTerms,
-		PaymentMethod:   cfg.PayMethod,
 		Notes:           cfg.Notes,
 		CompanyName:     cfg.Company.Name,
 		CompanyAddress:  strings.Join(config.AddressLines(cfg.Company.Address, cfg.Company.ZIP, cfg.Company.City, cfg.Company.Country, "", cfg.Language), ", "),
@@ -504,7 +512,13 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 	if dueValue != "" {
 		data.DueDate = loc.FormatDate(dueValue)
 	}
-	body, err := mailBodyTemplate(companyDir, data.Language, data)
+	terms := cfg.PayTerms
+	if docType == config.DocQuote {
+		data.OfferTerms, terms = cfg.OfferTerms, cfg.OfferTerms
+	} else {
+		data.PaymentTerms, data.PaymentMethod = cfg.PayTerms, cfg.PayMethod
+	}
+	body, err := mailBodyTemplate(companyDir, docType, data.Language, data)
 	if err != nil {
 		return mail.Result{}, err
 	}
@@ -520,8 +534,8 @@ func mailInvoice(cfg *config.Config, docType config.DocType, loc *locale.Locale,
 			fmt.Fprintf(&b, "%s: %s\n", dueLabel, loc.FormatDate(dueValue))
 		}
 		fmt.Fprintf(&b, "%s: %s\n", lb.Total, loc.FormatCurrency(gross, curr))
-		if cfg.PayTerms != "" && docType == config.DocInvoice {
-			fmt.Fprintf(&b, "\n%s\n", cfg.PayTerms)
+		if terms != "" {
+			fmt.Fprintf(&b, "\n%s\n", terms)
 		}
 		fmt.Fprintf(&b, "\n%s\n", cfg.Company.Name)
 		body = b.String()

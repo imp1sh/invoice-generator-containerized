@@ -740,19 +740,78 @@ func TestCLIOfferToInvoice(t *testing.T) {
 		t.Errorf("the revision must name the offer it replaces: %+v", e.Claim)
 	}
 
-	// Accepted: remove kind: offer.
-	writeDefinition(t, data, "relaunch", strings.Replace(strings.Replace(offer, "quantity: 10", "quantity: 12", 1), "kind: offer\n", "", 1))
-	mustRun(t, dir, env, "issue", "-fpdf", "relaunch")
+	// The catalogue price rises after the offer: the invoice still bills
+	// the offered price.
+	if err := os.WriteFile(filepath.Join(data, "products", "consulting.yaml"), []byte("description: Consulting\nunit: h\nprice: 120.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Accepted: remove kind: offer, bill the hours actually worked and
+	// an item the offer did not have.
+	accepted := "customer: acme\ninvoice:\n  due_days: 14\nitems:\n  - product: consulting\n    quantity: 14\n  - product: hosting\n    quantity: 1\n"
+	writeDefinition(t, data, "relaunch", accepted)
+	preview := mustRun(t, dir, env, "preview", "-fpdf", "relaunch")
+	stdout := mustRun(t, dir, env, "issue", "-fpdf", "relaunch")
+	for _, out := range []string{preview, stdout} {
+		for _, want := range []string{"Differences to " + second, "Consulting: quantity 12 -> 14", "Managed Hosting: added (1 x 89.00)", "net total 1140.00 -> 1419.00"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the differences report lacks %q:\n%s", want, out)
+			}
+		}
+	}
 	inv := mustEntry(t, data, num("inv", 1))
 	if inv.Claim.Offer != second || inv.Claim.Definition != "relaunch" {
 		t.Errorf("the invoice must name its offer: %+v", inv.Claim)
 	}
 	readFacturXPDF(t, outFile(t, data, "*_Rechnung_"+num("inv", 1)+".pdf"))
+	snapshot = readFile(t, outFile(t, data, "*_Rechnung_"+num("inv", 1)+".yaml"))
+	reference := "Gemäß Angebot " + second + " vom "
+	for _, want := range []string{"price: 95", "price: 89", "offer: " + second, reference, "product_ref: consulting"} {
+		if !strings.Contains(snapshot, want) {
+			t.Errorf("invoice snapshot lacks %q:\n%s", want, snapshot)
+		}
+	}
+	if xml := readFile(t, outFile(t, data, "*_Rechnung_"+num("inv", 1)+"_factur-x.xml")); !strings.Contains(xml, "<ram:Content>"+reference) {
+		t.Errorf("the e-invoice must name the offer (BT-22):\n%s", xml)
+	}
 
 	// No way back.
 	writeDefinition(t, data, "relaunch", offer)
 	if _, stderr := mustFail(t, dir, env, "issue", "-fpdf", "relaunch"); !strings.Contains(stderr, "cannot become an offer again") {
 		t.Errorf("back to an offer: %s", stderr)
+	}
+}
+
+// An explicit price, also 0, wins over the offered and the catalogue
+// price.
+func TestCLIExplicitPriceWins(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	writeDefinition(t, data, "deal", "kind: offer\ncustomer: acme\nitems:\n  - product: consulting\n    quantity: 2\n")
+	mustRun(t, dir, env, "issue", "-fpdf", "deal")
+	writeDefinition(t, data, "deal", "customer: acme\nitems:\n  - product: consulting\n    quantity: 2\n    price: 80\n  - product: hosting\n    price: 0\n")
+	mustRun(t, dir, env, "issue", "-fpdf", "deal")
+	snapshot := readFile(t, outFile(t, data, "*_Rechnung_*.yaml"))
+	if !strings.Contains(snapshot, "price: 80") || !strings.Contains(snapshot, "price: 0") || strings.Contains(snapshot, "price: 95") || strings.Contains(snapshot, "price: 89") {
+		t.Errorf("explicit prices must win:\n%s", snapshot)
+	}
+}
+
+// offer_terms replaces the payment terms on offers — on the PDF and in
+// the mail — and never appears on invoices.
+func TestCLIOfferTerms(t *testing.T) {
+	requireFonts(t)
+	dir, data, env := setupDataDir(t)
+	appendCompany(t, data, "offer_terms: \"Reply to this mail to accept the offer.\"\n")
+	writeDefinition(t, data, "offer", "kind: offer\ncustomer: acme\nitems:\n  - product: consulting\n")
+	writeDefinition(t, data, "invoice", "customer: acme\nitems:\n  - product: hosting\n")
+	mustRun(t, dir, env, "issue", "-fpdf", "-html", "offer", "invoice")
+	offerHTML := readFile(t, outFile(t, data, "*_Angebot_*.html"))
+	invoiceHTML := readFile(t, outFile(t, data, "*_Rechnung_*.html"))
+	if !strings.Contains(offerHTML, "Reply to this mail to accept the offer.") || strings.Contains(offerHTML, "Zahlbar innerhalb") {
+		t.Error("an offer carries the offer terms instead of the payment terms")
+	}
+	if strings.Contains(invoiceHTML, "accept the offer") || !strings.Contains(invoiceHTML, "Zahlbar innerhalb") {
+		t.Error("an invoice carries the payment terms, never the offer terms")
 	}
 }
 

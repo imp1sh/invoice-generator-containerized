@@ -213,6 +213,12 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	open("ram:IssueDateTime")
 	w(`<udt:DateTimeString format="102">%s</udt:DateTimeString>`, issueDate)
 	closeTag("ram:IssueDateTime")
+	// BT-22: the invoice notes, e.g. the offer the invoice is based on.
+	if notes := strings.TrimSpace(cfg.Notes); notes != "" {
+		open("ram:IncludedNote")
+		w("<ram:Content>%s</ram:Content>", xmlEsc(notes))
+		closeTag("ram:IncludedNote")
+	}
 	closeTag("rsm:ExchangedDocument")
 
 	// Trade transaction

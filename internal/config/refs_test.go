@@ -254,3 +254,38 @@ schedule:
 		t.Errorf("snapshot customer lost: %+v", reloaded.Customer)
 	}
 }
+
+// An explicit price: 0 is a free item and an explicit quantity: 0 a zero
+// line — only missing values take the product price and quantity 1. The
+// resolved item keeps its product key for the offer price lock.
+func TestResolveExplicitZeroAndProductRef(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "products", "hosting.yaml"), "description: Hosting\nprice: 89.0\n")
+	var cfg Config
+	def := "items:\n  - product: hosting\n    price: 0\n  - product: hosting\n    quantity: 0\n  - product: hosting\n"
+	if err := DecodeYAML([]byte(def), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Items[0].HasPrice() || cfg.Items[1].HasPrice() {
+		t.Errorf("HasPrice: %v %v", cfg.Items[0].HasPrice(), cfg.Items[1].HasPrice())
+	}
+	if err := Resolve(&cfg, Dirs{Products: filepath.Join(dir, "products")}); err != nil {
+		t.Fatal(err)
+	}
+	got := [][2]float64{}
+	for _, it := range cfg.Items {
+		got = append(got, [2]float64{it.Quantity, it.Price})
+		if it.ProductRef != "hosting" || it.Product != "" {
+			t.Errorf("product key: %+v", it)
+		}
+	}
+	want := [][2]float64{{1, 0}, {0, 89}, {1, 89}}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("item %d: quantity/price %v, want %v", i, got[i], want[i])
+		}
+	}
+	if err := DecodeYAML([]byte("items:\n  - product: hosting\n    pricee: 3\n"), &cfg); err == nil || !strings.Contains(err.Error(), "pricee") {
+		t.Errorf("a misspelled item key must fail: %v", err)
+	}
+}

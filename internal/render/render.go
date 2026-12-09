@@ -142,7 +142,11 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	// substituting the labels here keeps them document-type agnostic.
 	title := lb.InvoiceTitle
 	dueDateValue := cfg.Invoice.DueDate
+	payTerms, payMethod := cfg.PayTerms, cfg.PayMethod
 	if docType == config.DocQuote {
+		// An offer carries its own terms instead of the payment terms
+		// and method of an invoice.
+		payTerms, payMethod = cfg.OfferTerms, ""
 		title = lb.QuoteTitle
 		lb.InvoiceTitle = lb.QuoteTitle
 		lb.InvoiceNr = lb.QuoteNr
@@ -279,9 +283,9 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 		Notes:  cfg.Notes,
 		Notice: cfg.Notice,
 
-		HasPay:    cfg.PayTerms != "" || cfg.PayMethod != "" || cfg.Company.Bank.IBAN != "",
-		PayTerms:  cfg.PayTerms,
-		PayMethod: cfg.PayMethod,
+		HasPay:    payTerms != "" || payMethod != "" || cfg.Company.Bank.IBAN != "",
+		PayTerms:  payTerms,
+		PayMethod: payMethod,
 		HasBank:   cfg.Company.Bank.IBAN != "",
 		BankName:  cfg.Company.Bank.Name,
 		BankIBAN:  cfg.Company.Bank.IBAN,

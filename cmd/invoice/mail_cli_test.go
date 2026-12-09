@@ -623,21 +623,57 @@ func TestCLIMailCompanyDefault(t *testing.T) {
 	})
 }
 
-// An offer is mailed with its own title and without payment terms.
+// An offer is mailed with its own title, its own terms instead of the
+// payment terms, and its own template from mail/offer/.
 func TestCLIOfferMail(t *testing.T) {
 	requireFonts(t)
+	t.Run("built-in body", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay.ln.Addr().String(), "kind: offer\n"+mailedInvoice)
+		appendCompany(t, data, "offer_terms: \"Reply to accept.\"\n")
+		writeMailTemplate(t, data, "en", "INVOICE-TEMPLATE {{ .InvoiceNumber }}\n")
+		mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
+		msgs := relay.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("relay got %d", len(msgs))
+		}
+		if !strings.Contains(msgs[0], "Subject: Quote "+num("off", 1)) {
+			t.Errorf("subject:\n%.300s", msgs[0])
+		}
+		body := mailTextBody(t, msgs[0])
+		if strings.Contains(body, "Payable") || strings.Contains(body, "INVOICE-TEMPLATE") || !strings.Contains(body, "Reply to accept.") {
+			t.Errorf("an offer's mail has the offer terms and never the invoice template: %q", body)
+		}
+	})
+	t.Run("offer template", func(t *testing.T) {
+		relay := startFakeRelay(t)
+		dir, data, env := mailDataDir(t, relay.ln.Addr().String(), "kind: offer\n"+mailedInvoice)
+		appendCompany(t, data, "offer_terms: \"Reply to accept.\"\n")
+		if err := os.MkdirAll(filepath.Join(data, "mail", "offer"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, "mail", "offer", "en.tmpl"), []byte("OFFER {{ .InvoiceNumber }} {{ .OfferTerms }} [{{ .PaymentTerms }}]\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
+		if body := mailTextBody(t, relay.messages()[0]); !strings.Contains(body, "OFFER "+num("off", 1)+" Reply to accept. []") {
+			t.Errorf("offer template body: %q", body)
+		}
+	})
+}
+
+// A language is only used in a template path when it looks like a
+// language code.
+func TestCLIMailLanguageNeverBecomesAPath(t *testing.T) {
+	requireFonts(t)
 	relay := startFakeRelay(t)
-	dir, _, env := mailDataDir(t, relay.ln.Addr().String(), "kind: offer\n"+mailedInvoice)
+	dir, data, env := mailDataDir(t, relay.ln.Addr().String(), "language: \"../evil\"\n"+mailedInvoice)
+	if err := os.WriteFile(filepath.Join(data, "evil.tmpl"), []byte("EVIL TEMPLATE\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
-	msgs := relay.messages()
-	if len(msgs) != 1 {
-		t.Fatalf("relay got %d", len(msgs))
-	}
-	if !strings.Contains(msgs[0], "Subject: Quote "+num("off", 1)) {
-		t.Errorf("subject:\n%.300s", msgs[0])
-	}
-	if body := mailTextBody(t, msgs[0]); strings.Contains(body, "Payable") {
-		t.Errorf("an offer's mail has no payment terms: %q", body)
+	if body := mailTextBody(t, relay.messages()[0]); strings.Contains(body, "EVIL") {
+		t.Errorf("a template outside mail/ was read: %q", body)
 	}
 }
 

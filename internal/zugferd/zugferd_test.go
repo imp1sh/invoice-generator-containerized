@@ -334,3 +334,26 @@ func TestGenerateCIIReverseCharge(t *testing.T) {
 		t.Errorf("missing customer VAT ID: got %v", err)
 	}
 }
+
+// The notes go into the e-invoice as BT-22, in schema order after the
+// issue date — e.g. the offer an invoice is based on.
+func TestGenerateCIIIncludesNotes(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Notes = "Gemäß Angebot off-2026-001 vom 01.12.2026. <thanks>"
+	xmlBytes, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(xmlBytes)
+	note := "<ram:IncludedNote>"
+	if !strings.Contains(out, "<ram:Content>Gemäß Angebot off-2026-001 vom 01.12.2026. &lt;thanks&gt;</ram:Content>") {
+		t.Errorf("the note is missing or unescaped:\n%s", out)
+	}
+	if strings.Index(out, "</ram:IssueDateTime>") > strings.Index(out, note) || strings.Index(out, note) > strings.Index(out, "</rsm:ExchangedDocument>") {
+		t.Error("IncludedNote must follow IssueDateTime inside ExchangedDocument")
+	}
+	cfg.Notes = "  "
+	if xmlBytes, _ = GenerateCII(cfg); strings.Contains(string(xmlBytes), note) {
+		t.Error("no empty note element")
+	}
+}

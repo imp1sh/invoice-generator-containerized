@@ -113,12 +113,15 @@ func resolveItem(it *Item, productsDir string) error {
 	if it.Unit == "" {
 		it.Unit = p.Unit
 	}
-	if it.Price == 0 {
+	// An explicit price: 0 is a free item and an explicit quantity: 0 a
+	// zero line; only a missing value takes the default.
+	if !it.priceSet && it.Price == 0 {
 		it.Price = p.Price
 	}
-	if it.Quantity == 0 {
+	if !it.quantitySet && it.Quantity == 0 {
 		it.Quantity = 1
 	}
+	it.ProductRef = it.Product
 	it.Product = ""
 	it.Comment = ""
 	return nil
