@@ -816,6 +816,43 @@ func TestCLIOfferMail(t *testing.T) {
 	})
 }
 
+// The Portuguese offer title has a cedilla: the attachment name must
+// reach the mail client as a parameter a standard parser can read (B16).
+func TestCLIAttachmentNameWithCedilla(t *testing.T) {
+	requireFonts(t)
+	relay := startFakeRelay(t)
+	dir, _, env := mailDataDir(t, relay.ln.Addr().String(), "kind: offer\nlanguage: pt\n"+mailedInvoice)
+	mustRun(t, dir, env, "issue", "-fpdf", "acme-invoice")
+	msgs := relay.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("the relay received %d messages, want 1", len(msgs))
+	}
+	m, err := mail.ReadMessage(strings.NewReader(msgs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := multipart.NewReader(m.Body, params["boundary"])
+	if _, err := parts.NextPart(); err != nil { // the text part
+		t.Fatal(err)
+	}
+	attachment, err := parts.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disposition := attachment.Header.Get("Content-Disposition")
+	_, dispositionParams, err := mime.ParseMediaType(disposition)
+	if want := "Orçamento " + num("off", 1) + ".pdf"; err != nil || dispositionParams["filename"] != want {
+		t.Errorf("Content-Disposition %q reads as %q (%v), want %q", disposition, dispositionParams["filename"], err, want)
+	}
+	if !strings.Contains(disposition, "filename*=utf-8''Or%C3%A7amento%20off-") {
+		t.Errorf("the name is not an RFC 2231 parameter: %q", disposition)
+	}
+}
+
 // A language is only used in a template path when it looks like a
 // language code.
 func TestCLIMailLanguageNeverBecomesAPath(t *testing.T) {

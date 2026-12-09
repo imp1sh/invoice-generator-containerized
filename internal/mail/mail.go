@@ -293,7 +293,7 @@ func buildMessage(sender Address, subject, body, filename string, attachment []b
 	pdfPart, err := mp.CreatePart(textproto.MIMEHeader{
 		"Content-Type":              {"application/pdf"},
 		"Content-Transfer-Encoding": {"base64"},
-		"Content-Disposition":       {fmt.Sprintf("attachment; filename=%s", quoteFilename(filename))},
+		"Content-Disposition":       {contentDisposition(filename)},
 	})
 	if err != nil {
 		return nil, err
@@ -368,17 +368,19 @@ func writeBase64(w interface{ Write([]byte) (int, error) }, data []byte) error {
 	return nil
 }
 
-// quoteFilename quotes an attachment filename for the
-// Content-Disposition header. ASCII-only names are simply quoted;
-// names with non-ASCII characters (umlauts) use RFC 2231/2047 encoding
-// so every mainstream client decodes them.
-func quoteFilename(name string) string {
-	for i := 0; i < len(name); i++ {
-		if name[i] > 126 || name[i] < 32 || name[i] == '"' || name[i] == '\\' {
-			return mime.QEncoding.Encode("utf-8", fmt.Sprintf("%q", name))
-		}
-	}
-	return strconv.Quote(name)
+// contentDisposition is the Content-Disposition value of the attachment.
+// A plain name is a filename parameter, quoted when it has to be; any
+// other — a cedilla in "Orçamento", an umlaut — takes the RFC 2231 form
+// that the mail clients decode:
+//
+//	attachment; filename*=utf-8''Or%C3%A7amento.pdf
+//
+// An RFC 2047 encoded word does not belong into a parameter (RFC 2047
+// section 5): only clients that happen to forgive it showed the name.
+// Control characters are percent-encoded too, so a name can never add a
+// header line.
+func contentDisposition(filename string) string {
+	return mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 }
 
 // messageID builds "<random@domain-of-from>" — a Message-ID is

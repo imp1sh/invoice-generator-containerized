@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"mime"
 	"mime/multipart"
 	"net"
 	"strconv"
@@ -278,6 +279,53 @@ func TestSendDeliversPDFAttachment(t *testing.T) {
 	}
 	if !strings.Contains(msg, `attachment; filename="Rechnung 2026-001.pdf"`) {
 		t.Error("missing attachment disposition")
+	}
+}
+
+// A name that is not plain ASCII travels as an RFC 2231 parameter: an
+// RFC 2047 encoded word inside the quoted parameter is not allowed and
+// only some mail clients forgive it (B16). A standard parser must give
+// the name back, and no name may add a header line.
+func TestAttachmentFilenameIsRFC2231(t *testing.T) {
+	cases := []struct {
+		name, filename, want string
+	}{
+		{"plain", "Rechnung 2026-001.pdf", `filename="Rechnung 2026-001.pdf"`},
+		{"cedilla", "Orçamento off-2026-001.pdf", `filename*=utf-8''Or%C3%A7amento%20off-2026-001.pdf`},
+		{"umlauts", "Rechnung für Müller 2026-001.pdf", `filename*=utf-8''Rechnung%20f%C3%BCr%20M%C3%BCller%202026-001.pdf`},
+		{"quote and backslash", `a "b" \ c.pdf`, `filename="a \"b\" \\ c.pdf"`},
+		{"line break", "x.pdf\r\nBcc: evil@example.com", `filename*=utf-8''x.pdf%0D%0ABcc%3A%20evil%40example.com`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := buildMessage(Address{Address: "billing@test.example"}, "Subject", "body", tc.filename,
+				[]byte("%PDF"), recipients{to: []Address{{Address: "jane@client.de"}}}, "<id@test.example>")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(msg), "\r\nBcc:") {
+				t.Fatal("the attachment name added a header line")
+			}
+			mr := multipart.NewReader(bytes.NewReader(msg), boundaryOf(t, string(msg)))
+			if _, err := mr.NextPart(); err != nil { // the text part
+				t.Fatal(err)
+			}
+			part, err := mr.NextPart()
+			if err != nil {
+				t.Fatalf("no attachment part: %v", err)
+			}
+			disposition := part.Header.Get("Content-Disposition")
+			if !strings.Contains(disposition, tc.want) {
+				t.Errorf("Content-Disposition = %q, want it to contain %q", disposition, tc.want)
+			}
+			if strings.Contains(disposition, "=?") {
+				t.Errorf("an RFC 2047 encoded word in the parameter: %q", disposition)
+			}
+			kind, params, err := mime.ParseMediaType(disposition)
+			if err != nil || kind != "attachment" || params["filename"] != tc.filename {
+				t.Errorf("a standard parser reads %q %q (%v), want attachment %q", kind, params["filename"], err, tc.filename)
+			}
+		})
 	}
 }
 
