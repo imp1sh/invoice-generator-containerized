@@ -27,24 +27,25 @@ import (
 // handleSend delivers an issued document (again): the exact PDF that
 // was issued, to the recipients from its snapshot. --record-only records
 // a delivery made another way instead, which stops the daily retries.
-func handleSend(args []string) {
+func handleSend(args []string) error {
 	fs, fl := newCommandFlags("send")
 	recordOnly := fs.Bool("record-only", false, "Record a delivery made another way instead of mailing")
 	note := fs.String("note", "", "Note for --record-only (how the document was delivered)")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice send <number> [--record-only --note \"…\"]")
-		os.Exit(1)
+		return plain("Usage: invoice send <number> [--record-only --note \"…\"]")
 	}
 	s, err := openSession(fl, "", false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	if err := s.send(positional[0], *recordOnly, *note); err != nil {
 		s.fail(err)
 	}
-	s.finish()
+	return s.finish()
 }
 
 func (s *session) send(arg string, recordOnly bool, note string) error {
@@ -90,23 +91,24 @@ func (s *session) lookupArg(arg string) (*ledger.Entry, error) {
 // invoice void
 // ============================================================
 
-func handleVoid(args []string) {
+func handleVoid(args []string) error {
 	fs, fl := newCommandFlags("void")
 	reason := fs.String("reason", "", "Why the number never became a document")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice void <number> --reason \"…\" — abandon an incomplete claim")
-		os.Exit(1)
+		return plain("Usage: invoice void <number> --reason \"…\" — abandon an incomplete claim")
 	}
 	s, err := openSession(fl, "", false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	if err := s.void(positional[0], *reason); err != nil {
 		s.fail(err)
 	}
-	s.finish()
+	return s.finish()
 }
 
 func (s *session) void(number, reason string) error {
@@ -129,7 +131,7 @@ func (s *session) void(number, reason string) error {
 // invoice ledger
 // ============================================================
 
-func handleLedger(args []string) {
+func handleLedger(args []string) error {
 	sub := "list"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, args = args[0], args[1:]
@@ -137,37 +139,36 @@ func handleLedger(args []string) {
 	fs, fl := newCommandFlags("ledger " + sub)
 	kindFilter := fs.String("kind", "", "list: only invoice or offer")
 	yearFilter := fs.Int("year", 0, "list: only this year")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(positional) != 0 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice ledger [list|verify|import] [flags]")
-		os.Exit(1)
+		return plain("Usage: invoice ledger [list|verify|import] [flags]")
 	}
 	switch sub {
 	case "list", "verify":
 		s, err := openSession(fl, "", true)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			return err
 		}
 		if sub == "list" {
 			s.listLedger(*kindFilter, *yearFilter)
 		} else {
 			s.verifyLedger()
 		}
-		s.finish()
+		return s.finish()
 	case "import":
 		s, err := openSession(fl, "", false)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			return err
 		}
 		if err := s.importArchive(); err != nil {
 			s.fail(err)
 		}
-		s.finish()
+		return s.finish()
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown ledger command %q (expected list, verify or import)\n", sub)
-		os.Exit(1)
+		return plain(fmt.Sprintf("Unknown ledger command %q (expected list, verify or import)", sub))
 	}
 }
 

@@ -399,7 +399,10 @@ func TestCLIInitCreatesGitignoreForLocalOverrides(t *testing.T) {
 func TestParseInterspersedDoubleDash(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	out := fs.String("o", "", "")
-	pos := parseInterspersed(fs, []string{"-o", "x.pdf", "--", "-a.yaml", "-o", "y"})
+	pos, err := parseInterspersed(fs, []string{"-o", "x.pdf", "--", "-a.yaml", "-o", "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if *out != "x.pdf" || strings.Join(pos, " ") != "-a.yaml -o y" {
 		t.Errorf("o=%q positional=%q", *out, pos)
 	}

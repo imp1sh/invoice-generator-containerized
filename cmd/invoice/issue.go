@@ -38,7 +38,7 @@ type commandFlags struct {
 }
 
 func newCommandFlags(name string) (*flag.FlagSet, *commandFlags) {
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fl := &commandFlags{
 		companyPath:     fs.String("company", "", "Company config file"),
 		customersDir:    fs.String("customers-dir", "", "Customer files directory"),
@@ -154,13 +154,14 @@ func (s *session) fail(err error) bool {
 	return isFatal(err)
 }
 
-// finish releases the ledger and exits non-zero after any failure.
-func (s *session) finish() {
+// finish releases the ledger. After any failure it returns the count as
+// the command's error: every failure was printed when it happened.
+func (s *session) finish() error {
 	_ = s.led.Close()
 	if s.failures > 0 {
-		fmt.Fprintf(os.Stderr, "%d problem(s) — see the errors above\n", s.failures)
-		os.Exit(1)
+		return plain(fmt.Sprintf("%d problem(s) — see the errors above", s.failures))
 	}
+	return nil
 }
 
 func (s *session) dryRun() bool { return s.fl.dryRun != nil && *s.fl.dryRun }
@@ -178,18 +179,19 @@ func (s *session) dryRunNumber(kind ledger.Kind, prefix string, year, floor int)
 // invoice issue
 // ============================================================
 
-func handleIssue(args []string) {
+func handleIssue(args []string) error {
 	fs, fl := newCommandFlags("issue")
 	allowSame := fs.Bool("allow-same-content", false, "Issue even if this exact content was already issued under another id")
 	pending := fs.Bool("pending", false, "Issue every definition that was never issued (what invoice run lists as not issued)")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	switch {
 	case *pending && len(positional) > 0:
-		fmt.Fprintln(os.Stderr, "Error: --pending takes no definitions — it issues every definition that was never issued")
-		os.Exit(1)
+		return errors.New("--pending takes no definitions — it issues every definition that was never issued")
 	case !*pending && len(positional) == 0:
-		fmt.Fprintln(os.Stderr, "Usage: invoice issue <definition>... | --pending — issue offers and one-off invoices, approve recurring definitions")
-		os.Exit(1)
+		return plain("Usage: invoice issue <definition>... | --pending — issue offers and one-off invoices, approve recurring definitions")
 	}
 
 	invoicesDir := resolveDirs(*fl.companyPath, *fl.customersDir, *fl.productsDir, *fl.invoicesDir, *fl.outDir, "").Invoices
@@ -198,8 +200,7 @@ func handleIssue(args []string) {
 		for _, arg := range positional {
 			path, err := resolveDefinitionArg(arg, invoicesDir)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
+				return err
 			}
 			paths = append(paths, path)
 		}
@@ -210,12 +211,11 @@ func handleIssue(args []string) {
 	}
 	s, err := openSession(fl, configPath, false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	if *pending {
 		s.issuePending(*allowSame)
-		s.finish()
+		return s.finish()
 	}
 	for _, path := range paths {
 		src, err := readDefinition(path)
@@ -226,7 +226,7 @@ func handleIssue(args []string) {
 			break
 		}
 	}
-	s.finish()
+	return s.finish()
 }
 
 // issuePending issues every definition that was never issued: no records
@@ -717,28 +717,28 @@ func uploadPaperless(pdfPath, configPath, searchDir string) {
 
 // handlePreview renders what issue would produce now, without a number:
 // nothing is claimed, recorded, mailed or uploaded.
-func handlePreview(args []string) {
+func handlePreview(args []string) error {
 	fs, fl := newCommandFlags("preview")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice preview <definition> — render without issuing")
-		os.Exit(1)
+		return plain("Usage: invoice preview <definition> — render without issuing")
 	}
 	invoicesDir := resolveDirs(*fl.companyPath, *fl.customersDir, *fl.productsDir, *fl.invoicesDir, *fl.outDir, "").Invoices
 	path, err := resolveDefinitionArg(positional[0], invoicesDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	s, err := openSession(fl, path, true)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	if err := s.preview(path); err != nil {
 		s.fail(err)
 	}
-	s.finish()
+	return s.finish()
 }
 
 func (s *session) preview(path string) error {

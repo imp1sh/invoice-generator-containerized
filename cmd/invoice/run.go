@@ -15,20 +15,21 @@ import (
 	"github.com/imp1sh/invoice-generator-containerized/internal/ledger"
 )
 
-func handleRun(args []string) {
+func handleRun(args []string) error {
 	fs, fl := newCommandFlags("run")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 	if len(positional) != 0 {
-		fmt.Fprintf(os.Stderr, "Error: run takes no arguments (got %d) — to issue a definition, use invoice issue <definition>\n", len(positional))
-		os.Exit(1)
+		return fmt.Errorf("run takes no arguments (got %d) — to issue a definition, use invoice issue <definition>", len(positional))
 	}
 	s, err := openSession(fl, "", false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	s.run()
-	s.finish()
+	return s.finish()
 }
 
 func (s *session) run() {

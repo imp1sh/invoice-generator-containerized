@@ -12,7 +12,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 |---|---|---|
 | S1 | High | NFS exports are ULA-wide; bank details/ledger can be tampered with |
 | A8 | Med | E-invoice conformance is claimed, not validated |
-| A6 | Med | CLI handlers still exit the process; commands are not composable |
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
@@ -49,7 +48,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A3 | High | The image was built in parallel with CI (and the weekly rebuild re-pushed `latest`), so production could run a commit whose CI was red. | ✅ `image.yml` runs on CI completion and publishes only for a successful `push` run on `main`; the weekly rebuild resolves the newest commit with a green CI run. Version-tag images are still built on the tag push (release tags are cut from green `main`). Deploy-by-digest remains S7 |
 | A4 | Med | Issuing and reproducing shared one command, distinguished by a config field. | ✅ `issue` vs `preview`; issued documents are never re-rendered |
 | A5 | Med | "Byte-for-byte reproducible" was overclaimed. | ✅ The issued PDF is the artifact and its SHA-256 is recorded; snapshots are records, not sources |
-| A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ◐ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. ☐ Command handlers still call `os.Exit`; make them return errors |
+| A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ✅ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. Every command handler returns its error and `main` is the only caller of `os.Exit`: `execute` maps errors to the exit codes 0 / 1 / 2 and the flag sets are `ContinueOnError`, so a command line runs in-process (`TestExecuteRunsCommandsInProcess`, `TestExecuteExitCodesAndMessages`). Checked once with a throwaway script: exit code, stdout and stderr of 57 invocations covering every exit path are identical before and after |
 | A7 | Med | Which config values apply was spread across layering, overrides and global state. | ✅ `buildDocument` is the single resolve step; the language overrides use the same language resolution as the locale (B10), and `Config.Locale()` is the one place that builds a document's locale (it replaces five hand-copied `locale.Formatting` blocks in production code, three of which left fields out). No formatting state is global any more (B12) |
 | A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ☐ Add a CI check with Mustang or veraPDF over fixture invoices. The new BG-14/BG-26/BT-22 output has only unit tests, no external schema/schematron validation |
 | A9 | Med | Model gaps: backdated catch-ups, no service period, one VAT rate, no credit notes. | ◐ Catch-ups are dated on the issue day; items carry their date of service (BG-26/BG-14, `schedule.arrears`). ☐ Credit notes/cancellations; several VAT rates per document |

@@ -257,33 +257,43 @@ EXAMPLES
 // arguments and returns the positionals. The help documents
 // "invoice issue <definition> [flags]" and "invoice init company --lang
 // en", but the flag package alone stops at the first positional and
-// silently ignored every flag after it.
-func parseInterspersed(fs *flag.FlagSet, args []string) []string {
+// silently ignored every flag after it. The flag set must be
+// flag.ContinueOnError: a refused command line comes back as a
+// *flagError (the flag package has already printed it), -h as
+// flag.ErrHelp.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	for {
 		before := len(args)
-		_ = fs.Parse(args) // flag.ExitOnError already terminates the process on a parse error
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			return nil, &flagError{err}
+		}
 		rest := fs.Args()
 		if len(rest) == 0 {
-			return positional
+			return positional, nil
 		}
 		// fs.Parse consumed a "--": everything after it is positional.
 		if consumed := before - len(rest); consumed > 0 && args[consumed-1] == "--" {
-			return append(positional, rest...)
+			return append(positional, rest...), nil
 		}
 		positional = append(positional, rest[0])
 		args = rest[1:]
 	}
 }
 
-func handleInit(args []string) {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
+func handleInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	lang := fs.String("lang", "de", "Template language")
-	positional := parseInterspersed(fs, args)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
 
 	if len(positional) < 1 || len(positional) > 2 {
-		fmt.Fprintln(os.Stderr, "Usage: invoice init company|invoice|offer|customer [name]|product [name]|paperless|template [--lang de]")
-		os.Exit(1)
+		return plain("Usage: invoice init company|invoice|offer|customer [name]|product [name]|paperless|template [--lang de]")
 	}
 	kind := positional[0]
 	name := ""
@@ -292,50 +302,58 @@ func handleInit(args []string) {
 	}
 	switch kind {
 	case "company":
-		writeTemplate("company.yaml", companyTemplate(*lang))
+		if err := writeTemplate("company.yaml", companyTemplate(*lang)); err != nil {
+			return err
+		}
 		ensureGitignoreHasLocalOverridePattern()
 	case "invoice":
-		writeTemplate("invoice.yaml", invoiceTemplate(*lang))
+		if err := writeTemplate("invoice.yaml", invoiceTemplate(*lang)); err != nil {
+			return err
+		}
 		scaffoldReferences("acme", "hosting")
 	case "offer", "quote":
-		writeTemplate("offer.yaml", offerTemplate(*lang))
+		if err := writeTemplate("offer.yaml", offerTemplate(*lang)); err != nil {
+			return err
+		}
 		scaffoldReferences("acme", "hosting")
 	case "customer", "product":
 		if name == "" {
 			name = kind
 		}
+		content := productTemplate()
 		if kind == "customer" {
-			writeTemplate(name+".yaml", customerTemplate())
-		} else {
-			writeTemplate(name+".yaml", productTemplate())
+			content = customerTemplate()
+		}
+		if err := writeTemplate(name+".yaml", content); err != nil {
+			return err
 		}
 		fmt.Printf("Move it to %ss/ so definitions can reference it (%s: %s).\n",
 			kind, kind, name)
 	case "paperless":
-		writeTemplate("paperless.yaml", paperlessTemplate())
+		if err := writeTemplate("paperless.yaml", paperlessTemplate()); err != nil {
+			return err
+		}
 		ensureGitignoreHasLocalOverridePattern()
 	case "template":
 		if name != "" {
-			fmt.Fprintln(os.Stderr, "Error: init template does not take a name")
-			os.Exit(1)
+			return errors.New("init template does not take a name")
 		}
-		writeTemplate("template.html", render.DefaultTemplate())
+		return writeTemplate("template.html", render.DefaultTemplate())
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown template: %s (expected: company, invoice, offer, customer, product, paperless, or template)\n", kind)
-		os.Exit(1)
+		return plain(fmt.Sprintf("Unknown template: %s (expected: company, invoice, offer, customer, product, paperless, or template)", kind))
 	}
+	return nil
 }
 
-func writeTemplate(filename, content string) {
+func writeTemplate(filename, content string) error {
 	if _, err := os.Stat(filename); err == nil {
-		fmt.Fprintf(os.Stderr, "%s already exists. Delete or rename it, then try again.\n", filename)
-		os.Exit(1)
+		return plain(fmt.Sprintf("%s already exists. Delete or rename it, then try again.", filename))
 	}
 	if err := os.WriteFile(filename, []byte(content), 0600); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	fmt.Printf("Template created: %s\n", filename)
+	return nil
 }
 
 // ensureGitignoreHasLocalOverridePattern adds the local-override ignore
@@ -784,52 +802,103 @@ func writeSnapshot(path string, cfg *config.Config) error {
 // ============================================================
 
 // replacedCommand explains where the old issuing commands went.
-func replacedCommand(name string) {
-	fmt.Fprintf(os.Stderr, `Error: "invoice %s" was replaced — the tool now assigns every number itself:
+func replacedCommand(name string) error {
+	return plain(fmt.Sprintf(`Error: "invoice %s" was replaced — the tool now assigns every number itself:
   invoice preview <definition>   render without issuing
   invoice issue <definition>     issue it (number, ledger record, mail)
-See invoice help and docs/design/issuing.md.
-`, name)
-	os.Exit(1)
+See invoice help and docs/design/issuing.md.`, name))
 }
 
-func main() {
-	if len(os.Args) < 2 {
+// The commands return their errors; only main exits. execute maps an
+// error to what the user sees and to the process's exit code, so a
+// command can be called without ending the process.
+
+// plainError is an error whose text is the complete message: it is
+// printed as it is, without the "Error: " prefix — a usage line, or the
+// count of a batch whose failures were printed as they happened.
+type plainError struct{ msg string }
+
+func (e *plainError) Error() string { return e.msg }
+
+func plain(msg string) error { return &plainError{msg} }
+
+// flagError is a command line the flag package refused. It has already
+// printed the problem and the usage, so only the exit code is left.
+type flagError struct{ err error }
+
+func (e *flagError) Error() string { return e.err.Error() }
+func (e *flagError) Unwrap() error { return e.err }
+
+// errReported means everything there is to say was said already.
+var errReported = errors.New("already reported")
+
+// Exit codes: 0 success (and -h), 1 any failure, 2 a refused command line.
+const (
+	exitFailure = 1
+	exitUsage   = 2
+)
+
+// execute runs one command line and returns the exit code.
+func execute(args []string) int {
+	err := dispatch(args)
+	var refused *flagError
+	var message *plainError
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.As(err, &refused):
+		return exitUsage
+	case errors.Is(err, errReported):
+	case errors.As(err, &message):
+		fmt.Fprintln(os.Stderr, message.msg)
+	default:
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	}
+	return exitFailure
+}
+
+// dispatch runs the command the first argument names.
+func dispatch(args []string) error {
+	if len(args) < 1 {
 		showHelp()
-		os.Exit(1)
+		return errReported
 	}
 
-	switch os.Args[1] {
+	switch args[0] {
 	case "help", "-h", "--help":
 		showHelp()
 	case "version", "-v", "--version":
 		fmt.Printf("invoice %s (%s/%s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
 	case "init":
-		handleInit(os.Args[2:])
+		return handleInit(args[1:])
 	case "issue":
-		handleIssue(os.Args[2:])
+		return handleIssue(args[1:])
 	case "preview":
-		handlePreview(os.Args[2:])
+		return handlePreview(args[1:])
 	case "run":
-		handleRun(os.Args[2:])
+		return handleRun(args[1:])
 	case "run-due":
 		fmt.Fprintln(os.Stderr, "Note: run-due is now invoice run")
-		handleRun(os.Args[2:])
+		return handleRun(args[1:])
 	case "send", "mail":
-		handleSend(os.Args[2:])
+		return handleSend(args[1:])
 	case "void":
-		handleVoid(os.Args[2:])
+		return handleVoid(args[1:])
 	case "ledger":
-		handleLedger(os.Args[2:])
+		return handleLedger(args[1:])
 	case "generate", "gen", "quote", "angebot":
-		replacedCommand(os.Args[1])
+		return replacedCommand(args[0])
 	default:
-		if hasDefinitionExt(os.Args[1]) {
-			replacedCommand(os.Args[1])
+		if hasDefinitionExt(args[0]) {
+			return replacedCommand(args[0])
 		}
-		fmt.Fprintf(os.Stderr, "Unknown command %q — see invoice help\n", os.Args[1])
-		os.Exit(1)
+		return plain(fmt.Sprintf("Unknown command %q — see invoice help", args[0]))
 	}
+	return nil
+}
+
+func main() {
+	os.Exit(execute(os.Args[1:]))
 }
 
 // writeReplacing lets write fill a new 0600 file next to path and renames
