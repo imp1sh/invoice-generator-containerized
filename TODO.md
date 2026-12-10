@@ -14,6 +14,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
+| F1 | — | Wanted: an EPC QR code in every invoice |
 | N2–N6, N8, N10 | — | Found during the rework, see below |
 
 ## a) Bugs
@@ -80,6 +81,12 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | N8 | A TOML definition cannot reference a customer file: `customer = "acme"` fails with "expected table but found string", because `Customer` has a YAML unmarshaler only — the same gap `MailRequest` had (B13). Add `Customer.UnmarshalTOML` (a string is the reference, a table is inline; `decodeTOMLTable` does the strict part), or document TOML definitions as inline-only. The README does not mention TOML at all. Found while testing B13 |
 | N9 | ✅ The B8 fix lived in the YAML unmarshaler of `Item` only: in a TOML definition an explicit `price = 0` / `quantity = 0` on a product item was silently billed at the product price / 1 — a wrong amount without an error. `Item.UnmarshalTOML` records them like YAML does and checks the keys. `TestResolveExplicitZeroInTOML`, `TestTOMLItemKeepsAllFields`. Found while testing B13; with it every custom YAML unmarshaler (`MailRequest`, `Item`, `Customer`, `DocNumber`) has been compared against TOML — only `Customer` (N8) is left |
 | N10 | The one warning the A8 gate shows: PEPPOL-EN16931-R008, "must not contain empty elements", for the empty `<ram:ApplicableHeaderTradeDelivery/>` that is written when every item has a date of service (the invoice period BG-14 then carries the time of supply). Mustang calls it "still status warning" and Factur-X does not care, but a PEPPOL network or a stricter validator may refuse it. The element is mandatory, so the options are a `ShipToTradeParty` (the buyer) or an `OccurrenceDateTime` (the last service date) — both state something the definition did not say |
+
+## Wanted
+
+| ID | Item |
+|---|---|
+| F1 | ☐ An EPC QR code (GiroCode) in every invoice, so that the customer scans it with a banking app instead of typing IBAN, amount and reference. The payload follows EPC069-12 and comes from `company.bank` (IBAN, BIC, account holder), the invoice number as the remittance text and the gross total in EUR. It is drawn as vector graphics in both renderers, and only where it can be valid: an invoice (not an offer) in EUR with an IBAN and an amount due |
 
 ## Reproducing
 
