@@ -833,6 +833,12 @@ the rows) and the service note of undated invoices (`.ServiceNote`). A
 custom template has to print them as well: the time of supply is a
 mandatory invoice field.
 
+Chromium renders offline: a template that links a web font, an image or
+a script from a server finds that request refused, so an invoice can
+never send customer data anywhere. Keep fonts and images on the volume
+and reference them by path. A template that really needs a trusted
+server sets `INVOICE_CHROME_ALLOW_NETWORK=1` for the container.
+
 ## Paperless-ngx upload
 
 Archive every issued PDF in

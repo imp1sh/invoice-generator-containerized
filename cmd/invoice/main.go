@@ -237,6 +237,9 @@ ENVIRONMENT VARIABLES
   INVOICE_CHROME_NO_SANDBOX  "1" disables Chrome's inner sandbox, for hosts
                             that block unprivileged user namespaces (e.g.
                             Talos) — the container then isolates instead
+  INVOICE_CHROME_ALLOW_NETWORK  "1" lets Chrome use the network while it
+                            renders; by default it is offline, so a
+                            template cannot send data anywhere
   INVOICE_FONT_REGULAR      Path to a TTF font for the built-in renderer
   INVOICE_FONT_BOLD         Path to the matching bold TTF font
 

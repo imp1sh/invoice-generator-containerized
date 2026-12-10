@@ -52,6 +52,31 @@ func chromeNoSandbox(euid int, envValue string) bool {
 	return noSandbox
 }
 
+// chromeAllowNetwork reports whether Chrome may use the network while it
+// renders. It may not by default: an invoice is rendered from local
+// files, and a template, a logo or an injected image that reaches out
+// would carry customer data to wherever it points — this is what keeps
+// "offline by default" true for Chrome. INVOICE_CHROME_ALLOW_NETWORK=1
+// opts in, for a custom template that loads a web font or an image from a
+// server you trust.
+func chromeAllowNetwork(envValue string) bool {
+	switch envValue {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// offlineOptions cut Chrome off from the network: every request of the
+// page goes to a proxy that is not there and fails at once. A file: URL
+// never uses a proxy, so the invoice, its logo and the fonts of the
+// system still load. The bypass list removes Chrome's default exception
+// for loopback, which would let a page reach services on this very host.
+var offlineOptions = []chromedp.ExecAllocatorOption{
+	chromedp.ProxyServer("socks5://127.0.0.1:1"),
+	chromedp.Flag("proxy-bypass-list", "<-loopback>"),
+}
+
 // chromeTimeout bounds how long headless Chrome may run for a single
 // PDF render, so a stuck/hanging browser process cannot block indefinitely.
 const chromeTimeout = 60 * time.Second
@@ -554,6 +579,9 @@ func FromTemplate(ctx context.Context, cfg *config.Config, loc *locale.Locale, d
 	// and in a container the pod boundary replaces Chrome's inner sandbox.
 	if chromeNoSandbox(os.Geteuid(), os.Getenv("INVOICE_CHROME_NO_SANDBOX")) {
 		allocOpts = append(allocOpts, chromedp.NoSandbox)
+	}
+	if !chromeAllowNetwork(os.Getenv("INVOICE_CHROME_ALLOW_NETWORK")) {
+		allocOpts = append(allocOpts, offlineOptions...)
 	}
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, allocOpts...)

@@ -81,6 +81,13 @@ trusted input by design — it is your own invoice data).
   instead of being skipped.
 - A document language only becomes part of a mail template path when
   it looks like a language code.
+- Headless Chrome renders offline: every network request of the page
+  goes to a closed proxy (loopback included), so a template, a logo or
+  an injected image cannot send customer data anywhere or reach a
+  service on the host. A custom template that needs a trusted server
+  opts in with `INVOICE_CHROME_ALLOW_NETWORK=1`. A Kubernetes
+  NetworkPolicy limiting the pod to SMTP and Paperless is the second,
+  independent layer and belongs to the deployment.
 - Headless Chrome is invoked with a bounded timeout, an isolated
   temporary profile directory, and its sandbox is only relaxed when
   already running as root (a container-only, already-reduced trust
