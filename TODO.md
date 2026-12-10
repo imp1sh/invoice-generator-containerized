@@ -63,7 +63,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | S4 | Low | Chrome runs with `--no-sandbox` and full network access; SECURITY.md said otherwise. | ◐ SECURITY.md corrected. ☐ Restrict egress: a NetworkPolicy allowing only SMTP and Paperless, and/or Chrome's proxy settings |
 | S5 | Low | The mail template path was built from an unchecked language value (`../../x`). | ✅ `languagePattern` before the path; `TestCLIMailLanguageNeverBecomesAPath` |
 | S6 | Low | Delivery log lines printed customer, cc and bcc addresses into VictoriaLogs. | ◐ Logs show counts only. ☐ The ledger keeps recipients and Message-IDs forever: decide a retention/redaction policy (N4) |
-| S7 | Low | Mutable `latest`, provenance never verified, base images not pinned by digest. | ☐ Deploy by digest (Flux image automation), verify attestations, pin base images |
+| S7 | Low | Mutable `latest`, provenance never verified, base images not pinned by digest. | ◐ The base images are pinned by the digest of their multi-arch index (`golang:1.26-alpine@sha256:…`, `alpine:3.22@sha256:…`); Dependabot's docker ecosystem bumps tag and digest together. The pinned Dockerfile was built with podman, the container renders with Alpine's Chromium and the PDF validates. ☐ Deploy by digest (Flux image automation, cluster repo) and verify the attestations before deploying |
 | S8 | Low | Customer files skipped the 5 MiB limit promised by SECURITY.md. | ✅ `loadCustomerFile` goes through `loadConfigFile`; `TestResolveReferencedFilesAreSizeLimited` |
 
 ## Found during the rework

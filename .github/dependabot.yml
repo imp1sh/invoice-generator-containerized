@@ -16,6 +16,18 @@ updates:
       go-modules:
         patterns: ["*"]
 
+  # The Dockerfile's base images are pinned by digest; this keeps tag and
+  # digest current.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+    groups:
+      docker-base-images:
+        patterns: ["*"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -1,10 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# Both base images are pinned by the digest of their multi-arch index
+# (tag@digest): a tag that moves cannot change what gets built, and the
+# build is reproducible. Dependabot (docker) bumps tag and digest together;
+# by hand: skopeo inspect --format '{{.Digest}}' docker://alpine:3.22
+
 # Build stage: compile the static Go binary for the target platform.
 # The BUILDPLATFORM image runs on the build machine; GOOS/GOARCH select
 # the target so buildx can build linux/amd64 and linux/arm64 from any
 # host.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:7092ef53ed1c692a612acc4547cd4f7779deff8936f5e12bd0da12e61fc06b95 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -19,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # Runtime stage: Alpine + Chromium for the HTML renderer, Liberation
 # fonts for the built-in fallback, ca-certificates for Paperless uploads
 # and tzdata so the daily run dates its invoices in the right timezone.
-FROM alpine:3.22
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 RUN apk add --no-cache \
         chromium \
         ttf-liberation \
