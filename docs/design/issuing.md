@@ -181,7 +181,9 @@ stops the command. Today's archive scan skips such files.
 With the lock held:
 
 1. **Validate** the definition completely: references, amounts, dates,
-   VAT rules, and, when mail is requested, the relay and the recipient
+   VAT rules, for an e-invoice the country of the seller and of the
+   buyer (EN 16931 BR-9, BR-11: a missing one is an error, never a
+   default), and, when mail is requested, the relay and the recipient
    addresses (parsed, not just present). All errors are reported, and
    nothing is claimed for a definition with errors. Other definitions
    continue.
@@ -202,7 +204,7 @@ With the lock held:
 |---|---|
 | 1–2 | This definition is skipped and reported; the exit code is non-zero. |
 | 3 | A ledger I/O error: the command stops. |
-| 4–5 | The claim stays incomplete. The next `run` (or `issue`) resumes it with the same number and date. Nothing has left the system, so rendering again is safe. |
+| 4–5 | The claim stays incomplete. The next `run` (or `issue`) resumes it with the same number and date. Nothing has left the system, so rendering again is safe. The e-invoice rules that only the XML generator checks fail here too: the seller's tax identifier (BR-CO-26), a due date or payment terms (BR-CO-25) and negative item prices (BR-27). The README lists every rule under "What an e-invoice needs". |
 | 6 | Warning only. |
 | 7 | `.issued` without `.delivered`: every `run` retries the delivery; `invoice send <number>` retries it immediately. |
 

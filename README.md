@@ -219,7 +219,8 @@ color: "#5B9BD5"              # accent color
 currency: "EUR"
 
 # Embed the ZUGFeRD/Factur-X e-invoice into every invoice by default;
-# a definition opts out with `zugferd: false` (or in with true).
+# a definition opts out with `zugferd: false` (or in with true). It needs
+# both countries and a seller tax id: see "What an e-invoice needs".
 zugferd: true
 
 # Email every invoice by default; a definition opts out with
@@ -374,14 +375,34 @@ To embed the EN 16931 e-invoice (ZUGFeRD/Factur-X, BASIC profile) into
 the PDF, set `zugferd: true` once in `company.yaml` — the default for
 every invoice — or per definition; a definition opts out with
 `zugferd: false`. The effective value is written to the snapshot
-explicitly (including a `false`). The e-invoice needs a seller tax
-identifier — either `company.vat_id` (USt-IdNr, BT-31) or
-`company.tax_number` (Steuernummer/Steuer-ID, BT-32); a small business
-without a USt-IdNr (§19 UStG) invoices with its Steuernummer. It also
-states the country of both parties (BR-9, BR-11), so `company.country`
-and the customer's `country` must be set — a missing one is an error
-before a number is claimed, never a guessed `DE`. Without an e-invoice
-(`zugferd: false`) a missing country is fine: the PDF shows none.
+explicitly (including a `false`).
+
+#### What an e-invoice needs
+
+The standard asks for data that a plain PDF can do without. Whatever is
+missing is an error that names the rule — no value is ever guessed — and
+`invoice preview <definition>` runs the same rules without claiming a
+number:
+
+| Data | Rule | Checked |
+|---|---|---|
+| `company.country`, the seller's country (`DE`) | BR-9 | before a number is claimed |
+| `country` in the customer file, or in the inline `customer:` block | BR-11 | before a number is claimed |
+| `company.vat_id` (USt-IdNr) or `company.tax_number` (Steuernummer/Steuer-ID); a small business without a USt-IdNr (§19 UStG) invoices with its Steuernummer | BR-CO-26 | while rendering |
+| `invoice.due_days` or `due_date`, or `payment_terms`, when an amount is due | BR-CO-25 | while rendering |
+| `vat.rate` above 0 when `vat.liable` is true (`vat.liable: false` for VAT-exempt invoices) | BR-S-05 | before a number is claimed, for every document |
+| `customer.vat_id` when `vat.reverse_charge` is true | BR-AE-02, § 14a UStG | before a number is claimed, for every document |
+| no negative item price: a credit line takes a negative quantity | BR-27 | while rendering |
+
+A rule that is checked while rendering leaves the number claimed: the
+command says so, and the next `invoice run` or `invoice issue` resumes
+the same number once the data is fixed. The two country rules are the
+ones an existing data volume is most likely to trip over (the PDF prints
+a country only when there is one, so a domestic customer file may have
+none): the error reads `customer.country is required for an e-invoice`, and
+`grep -L '^country:' customers/*.yaml` in the data directory lists the
+customer files without one. Without an e-invoice (`zugferd: false`) the
+countries stay optional: the PDF shows none.
 
 ### Email delivery — mailed once, when it is issued
 

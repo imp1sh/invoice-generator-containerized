@@ -14,7 +14,7 @@ company:
   address: "Musterstraße 42"
   zip: "10115"
   city: "Berlin"
-  country: "DE"
+  country: "DE"                # required for an e-invoice (zugferd)
   phone: "+49 30 12345678"
   email: "info@doe-digital.example"
   website: "www.doe-digital.example"

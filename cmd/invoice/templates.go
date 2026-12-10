@@ -37,11 +37,11 @@ company:
   address: "Sample Street 1"
   zip: "12345"
   city: "Sample City"
-  country: "DE"
+  country: "DE"                  # required for an e-invoice (zugferd)
   phone: "+49 123 4567890"
   email: "info@mycompany.de"
   website: "www.mycompany.de"
-  tax_number: "12/345/67890"
+  tax_number: "12/345/67890"     # an e-invoice needs a tax_number or a vat_id
   vat_id: "DE123456789"
   ceo: "John Doe"
   court: "Sample City"
@@ -134,7 +134,10 @@ items:
     # comment: "January 2026"   # optional sub-line under the position
     # price: 89.00               # optional: override the product price
 
-# Embed the ZUGFeRD/Factur-X e-invoice XML (BASIC profile):
+# Embed the ZUGFeRD/Factur-X e-invoice XML (BASIC profile). It needs the
+# country of the company and of the customer, and a seller tax id
+# (company.vat_id or company.tax_number); the README lists the rest under
+# "What an e-invoice needs".
 # zugferd: true
 
 # Recurring invoice: approve it once with "invoice issue"; the daily
@@ -221,7 +224,7 @@ email: "jane@sample.de"
 address: "Client Road 42"
 zip: "54321"
 city: "Client City"
-country: "DE"
+country: "DE"                # required for an e-invoice (zugferd)
 country_name: "Germany"      # optional: overrides the localized name
 vat_id: "DE987654321"        # required for reverse charge invoices
 `
