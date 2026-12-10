@@ -11,6 +11,10 @@ customers and products are referenced, not duplicated, every number is
 assigned by the tool and recorded in an append-only ledger, and
 recurring invoices run on a Kubernetes CronJob.
 
+> [!NOTE]
+> This fork is developed by vibe coding: its code is written with an AI
+> coding assistant, directed by the maintainer.
+
 - **Container image**, published automatically once CI passes for a
   push to `main`: `ghcr.io/imp1sh/invoice-generator-containerized`
   (linux/amd64 + linux/arm64)
