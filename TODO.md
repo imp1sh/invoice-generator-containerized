@@ -1,7 +1,7 @@
 # TODO — findings from the 2026-12-08 review
 
-Open work from the code review of `e92c57c`, updated after the issuing
-rework (`docs/design/issuing.md`, commits `f067324` … `f167e1b`).
+Open work from the code review of `63c470c`, updated after the issuing
+rework (`docs/design/issuing.md`, commits `8f7a90f` … `d6372ea`).
 Severity is the review's.
 
 Legend: ✅ fixed · ◐ partly fixed · ☐ open
