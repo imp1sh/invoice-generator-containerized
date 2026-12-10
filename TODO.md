@@ -14,7 +14,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| N2–N6, N8, N10 | — | Found during the rework, see below |
+| N2–N6, N8, N10, N11 | — | Found during the rework, see below |
 
 ## a) Bugs
 
@@ -49,7 +49,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A5 | Med | "Byte-for-byte reproducible" was overclaimed. | ✅ The issued PDF is the artifact and its SHA-256 is recorded; snapshots are records, not sources |
 | A6 | Med | Business logic sat in a 1638-line `main.go` with `os.Exit` inside loading and validation. | ✅ Split into `ledger`, `definition`, `document`, `issue`, `run`, `ledgercmd`; validation returns errors. Every command handler returns its error and `main` is the only caller of `os.Exit`: `execute` maps errors to the exit codes 0 / 1 / 2 and the flag sets are `ContinueOnError`, so a command line runs in-process (`TestExecuteRunsCommandsInProcess`, `TestExecuteExitCodesAndMessages`). Checked once with a throwaway script: exit code, stdout and stderr of 57 invocations covering every exit path are identical before and after |
 | A7 | Med | Which config values apply was spread across layering, overrides and global state. | ✅ `buildDocument` is the single resolve step; the language overrides use the same language resolution as the locale (B10), and `Config.Locale()` is the one place that builds a document's locale (it replaces five hand-copied `locale.Formatting` blocks in production code, three of which left fields out). No formatting state is global any more (B12) |
-| A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ✅ `scripts/validate-einvoices.sh`, run by the CI job `einvoice` (so a condition of the image and of releases): it issues the fixtures of `testdata/einvoice/` (7 invoices and an offer, covering BG-26/BG-14/BT-72/BT-22, reverse charge, §19, a credit line, a sub-cent price, an offer turned into an invoice) with both renderers and has Mustang-CLI (pinned version and SHA-256; `scripts/check-validator-fresh.sh` in `deps.yml` reminds of newer ones) validate every PDF and the preview's XML. **First result: both renderers produce valid Factur-X BASIC / EN 16931 and PDF/A-3B documents**, with one known warning (N10) and XRechnung notices that Factur-X BASIC does not need. Two traps found while making the gate bite: Mustang's exit code, and even its overall summary, say "valid" for a PDF that violates PDF/A, so the script validates each document and reads every summary of its report; it was mutation-tested with an invalid country code and with the PDF/A output intent removed. ⚠ The script ran locally (both renderers, about a minute); the CI job has not run on GitHub yet |
+| A8 | Med | PDF/A-3B and Factur-X conformance was stamped on, never checked; no validator gate. | ✅ `scripts/validate-einvoices.sh`, run by the CI job `einvoice` (so a condition of the image and of releases): it issues the fixtures of `testdata/einvoice/` (7 invoices and an offer, covering BG-26/BG-14/BT-72/BT-22, reverse charge, §19, a credit line, a sub-cent price, an offer turned into an invoice) with both renderers and has Mustang-CLI (pinned version and SHA-256; `scripts/check-validator-fresh.sh` in `deps.yml` reminds of newer ones) validate every PDF and the preview's XML. **First result: both renderers produce valid Factur-X BASIC / EN 16931 and PDF/A-3B documents**, with one known warning (N10) and XRechnung notices that Factur-X BASIC does not need. Two traps found while making the gate bite: Mustang's exit code, and even its overall summary, say "valid" for a PDF that violates PDF/A, so the script validates each document and reads every summary of its report; it was mutation-tested with an invalid country code and with the PDF/A output intent removed. The CI job runs on GitHub and is green |
 | A9 | Med | Model gaps: backdated catch-ups, no service period, one VAT rate, no credit notes. | ◐ Catch-ups are dated on the issue day; items carry their date of service (BG-26/BG-14, `schedule.arrears`). ☐ Credit notes/cancellations; several VAT rates per document |
 | A10 | Low | The dependency-freshness gate turns `main` red on unrelated upstream releases (twice this week). | ✅ `scripts/check-deps-fresh.sh` moved out of `ci.yml` into the scheduled `deps.yml`; Dependabot still opens the PRs |
 
@@ -80,6 +80,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | N8 | A TOML definition cannot reference a customer file: `customer = "acme"` fails with "expected table but found string", because `Customer` has a YAML unmarshaler only — the same gap `MailRequest` had (B13). Add `Customer.UnmarshalTOML` (a string is the reference, a table is inline; `decodeTOMLTable` does the strict part), or document TOML definitions as inline-only. The README does not mention TOML at all. Found while testing B13 |
 | N9 | ✅ The B8 fix lived in the YAML unmarshaler of `Item` only: in a TOML definition an explicit `price = 0` / `quantity = 0` on a product item was silently billed at the product price / 1 — a wrong amount without an error. `Item.UnmarshalTOML` records them like YAML does and checks the keys. `TestResolveExplicitZeroInTOML`, `TestTOMLItemKeepsAllFields`. Found while testing B13; with it every custom YAML unmarshaler (`MailRequest`, `Item`, `Customer`, `DocNumber`) has been compared against TOML — only `Customer` (N8) is left |
 | N10 | The one warning the A8 gate shows: PEPPOL-EN16931-R008, "must not contain empty elements", for the empty `<ram:ApplicableHeaderTradeDelivery/>` that is written when every item has a date of service (the invoice period BG-14 then carries the time of supply). Mustang calls it "still status warning" and Factur-X does not care, but a PEPPOL network or a stricter validator may refuse it. The element is mandatory, so the options are a `ShipToTradeParty` (the buyer) or an `OccurrenceDateTime` (the last service date) — both state something the definition did not say |
+| N11 | `country` (company and customer) must be an ISO 3166-1 alpha-2 code, but only its presence is checked. `country: Germany` passes `issue --dry-run`, prints GERMANY on the PDF (the name lookup falls back to the upper-cased value) and writes `<ram:CountryID>GERMANY</ram:CountryID>` into the e-invoice, which Mustang rejects (FX-SCH-A-000495, not an allowed country code); `issue` would claim the number for it. Check the shape (two letters, ideally the ISO list) in `validateDocument`, before the claim, and point to `country_name` for a printed name. Found 2026-12-10 while answering a question |
 
 ## Wanted
 
@@ -92,8 +93,8 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 The review's probes were ad-hoc; every fixed finding now has a permanent
 test (`go test ./...`, `go test -race ./...`), named in its row above.
 The open ones have no probe to run: S1, S4 and S7 are cluster and
-supply-chain settings, A6, A8 and A9 are design work, and N8 is a TOML
-definition with `customer = "acme"`.
+supply-chain settings, A9 is design work, N8 is a TOML definition with
+`customer = "acme"`, and N11 a customer file with `country: Germany`.
 
 
 ## Where things are
