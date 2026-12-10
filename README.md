@@ -255,6 +255,11 @@ vat:
 payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
 
+# Every invoice in EUR carries an EPC QR code (GiroCode) built from
+# company.bank: a banking app scans it and fills in the transfer. Opt out
+# here for all invoices, or in a definition for one.
+# epc_qr: false
+
 # Printed on offers where invoices print the payment terms and method.
 offer_terms: "To accept this offer, simply reply to this email."
 
@@ -407,6 +412,37 @@ none): the error reads `customer.country is required for an e-invoice`, and
 `grep -L '^country:' customers/*.yaml` in the data directory lists the
 customer files without one. Without an e-invoice (`zugferd: false`) the
 countries stay optional: the PDF shows none.
+
+#### Payment QR code (EPC / GiroCode)
+
+Every invoice carries an EPC QR code, the "GiroCode": the customer scans
+it with a banking app, which fills in the transfer — your IBAN and BIC,
+the account holder, the invoice's total in EUR and "Rechnung
+inv-2026-001" as the reference — instead of typing them. It is vector
+graphics, 30 mm square, at the left of the totals it pays, in both
+renderers. That space was empty, so the code hardly lengthens the
+invoice: with VAT the totals box is nearly as tall. A preview carries
+it too, so you can scan it with your phone to check; its reference
+reads "Rechnung VORSCHAU", so do not forward previews.
+
+It is built from `company.bank` — `iban`, `bic` (optional) and
+`account_holder`, which falls back to `company.name` — and needs no
+other setup. It is left out where it could not be valid or sensible:
+
+- offers, which are not paid;
+- invoices in any currency but EUR (the code can only start SEPA
+  transfers), invoices with nothing to pay, and invoices with
+  `status: PAID`;
+- invoices whose bank data cannot make one. That is the case worth
+  hearing about, so the command says it: `Note: acme.yaml: no EPC QR
+  code: company.bank.iban is not set`. The same goes for an IBAN whose
+  check digits do not match and for a malformed BIC. The other cases
+  are silent.
+
+`epc_qr: false` opts out: in `company.yaml` for every invoice, in a
+definition for one (a customer who pays by direct debit, say), and
+`epc_qr: true` in a definition turns it back on after the company file
+said `false`.
 
 ### Email delivery — mailed once, when it is issued
 
@@ -857,6 +893,13 @@ The default template prints each item's date of service (`.Service` in
 the rows) and the service note of undated invoices (`.ServiceNote`). A
 custom template has to print them as well: the time of supply is a
 mandatory invoice field.
+
+The default template prints the EPC QR code at the left of the totals
+box. A custom template prints it with `{{ .EPCQR }}`, an inline SVG
+that is 30 mm wide and high unless your CSS says otherwise, and
+`{{ .EPCQRLabel }}`, its caption in the document's language. Both are
+empty when the document has no code, so wrap them in
+`{{ if .EPCQR }}…{{ end }}`.
 
 Chromium renders offline: a template that links a web font, an image or
 a script from a server finds that request refused, so an invoice can

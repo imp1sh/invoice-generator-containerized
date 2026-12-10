@@ -1,6 +1,9 @@
 package locale
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGetFallback(t *testing.T) {
 	if loc := Get("xx"); loc != locales["de"] {
@@ -18,6 +21,25 @@ func TestQuoteLabelsPresent(t *testing.T) {
 		loc := Get(code)
 		if loc.Labels.QuoteTitle == "" || loc.Labels.QuoteNr == "" || loc.Labels.ValidUntil == "" {
 			t.Errorf("locale %q is missing quote labels: %+v", code, loc.Labels)
+		}
+	}
+}
+
+// Every language captions the payment QR code, and says what it is: the
+// German one by the name people know it by, the others by its EPC name.
+func TestEPCQRCaptionsArePresent(t *testing.T) {
+	for _, code := range SupportedLanguages() {
+		caption := Get(code).Labels.EPCQR
+		if caption == "" {
+			t.Errorf("locale %q has no EPC QR caption", code)
+			continue
+		}
+		want := "EPC"
+		if code == "de" {
+			want = "GiroCode"
+		}
+		if !strings.Contains(caption, want) {
+			t.Errorf("the %s caption %q does not mention %q", code, caption, want)
 		}
 	}
 }

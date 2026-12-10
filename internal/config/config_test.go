@@ -349,6 +349,49 @@ func TestMailRequestFormsAgreeInYAMLAndTOML(t *testing.T) {
 	}
 }
 
+// epc_qr is on unless a layer says false, in YAML and TOML alike; a later
+// layer wins, like every other setting.
+func TestEPCQRSettingLayers(t *testing.T) {
+	dir := t.TempDir()
+	decode := func(cfg *Config, name, src string) {
+		t.Helper()
+		if err := DecodeLayer(cfg, []byte(src), name, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var cfg Config
+	if !cfg.WantsEPCQR() {
+		t.Error("an unset epc_qr means yes")
+	}
+	decode(&cfg, "company.yaml", "epc_qr: false\n")
+	if cfg.WantsEPCQR() {
+		t.Error("epc_qr: false in company.yaml turns it off for every invoice")
+	}
+	decode(&cfg, "invoice.yaml", "epc_qr: true\n")
+	if !cfg.WantsEPCQR() {
+		t.Error("a definition turns it back on for one invoice")
+	}
+	decode(&cfg, "invoice.local.yaml", "customer: acme\n") // a layer that says nothing keeps it
+	if !cfg.WantsEPCQR() {
+		t.Error("a layer without the key must not change it")
+	}
+
+	var toml Config
+	decode(&toml, "company.toml", "epc_qr = false\n")
+	if toml.WantsEPCQR() {
+		t.Error("epc_qr = false in TOML turns it off")
+	}
+
+	// The snapshot says so only when a layer did.
+	if data, err := MarshalSnapshot(&Config{}); err != nil || strings.Contains(string(data), "epc_qr") {
+		t.Errorf("an unset epc_qr must not appear in the snapshot: %v\n%s", err, data)
+	}
+	if data, err := MarshalSnapshot(&cfg); err != nil || !strings.Contains(string(data), "epc_qr: true") {
+		t.Errorf("an explicit epc_qr belongs in the snapshot: %v\n%s", err, data)
+	}
+}
+
 // A later layer overrides the earlier one's mail request in TOML as it
 // does in YAML: mail = false cancels the company default, a table
 // replaces it.

@@ -12,6 +12,7 @@ import (
 	"github.com/go-pdf/fpdf"
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/epcqr"
 	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
@@ -446,6 +447,9 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	// ========== SUMMARY SECTION ==========
 	// A bordered box (matching the HTML template's .sum) with plain
 	// subtotal/tax rows and a solid-accent "total due" row at the bottom.
+	// At its left, when the invoice has one, the EPC QR code that a banking
+	// app scans to pay that total. The space beside the box is empty and
+	// the box nearly as tall as the code, so the code costs little height.
 	sumW := 78.0
 	sumX := pageW - rm - sumW
 	sumY := pdf.GetY() + 4
@@ -456,14 +460,23 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	if config.VATApplies(cfg.VAT) {
 		boxH += sumRowH * 2
 	}
+	epc, _ := epcqr.ForInvoice(cfg, docType, loc)
+	rowH := boxH
+	if epc != nil {
+		rowH = max(boxH, epcSize)
+	}
 
-	// Page break check
-	if sumY+boxH > pageH-25 {
+	// Page break check: the box and the code move together.
+	if sumY+rowH > pageH-25 {
 		pdf.AddPage()
 		sumY = 14
 	}
 
 	boxY := sumY
+	if epc != nil {
+		pdf.SetTextColor(softR, softG, softB)
+		drawEPCBlock(pdf, epc, lb.EPCQR, lm, boxY)
+	}
 	sumLabelW := sumW * 0.55
 	sumValueW := sumW * 0.45
 
@@ -507,7 +520,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	pdf.SetLineWidth(0.2)
 	pdf.Rect(sumX, boxY, sumW, sumY-boxY, "D")
 
-	pdf.SetY(sumY + 3)
+	pdf.SetY(boxY + rowH + 3)
 
 	// ========== TAX NOTICE (small business exemption etc.) ==========
 	// followed by the time of supply for undated items.
@@ -574,4 +587,47 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	}
 
 	return pdf.OutputFileAndClose(outputPath)
+}
+
+// The EPC QR code: 30 mm square with its quiet zone, about 0.6 mm a
+// module. Its caption stands at its right, at most epcCaptionW wide.
+const (
+	epcSize     = 30.0
+	epcGap      = 4.0
+	epcCaptionW = 45.0
+)
+
+// drawEPCBlock draws the EPC QR code with its top left corner at x, y and
+// its caption, in the current text colour, at its right: the caption's
+// last line level with the bottom of the code's dark modules, so that it
+// reads as the code's caption.
+func drawEPCBlock(pdf *fpdf.Fpdf, code *epcqr.Code, caption string, x, y float64) {
+	drawEPCQR(pdf, code, x, y, epcSize)
+	const fontSize, lineH = 6.5, 3.0
+	pdf.SetFont("inv", "", fontSize)
+	lines := splitLines(pdf, caption, epcCaptionW)
+	quiet := epcSize / float64(code.Size+2*epcqr.QuietZone) * epcqr.QuietZone
+	pdf.SetXY(x+epcSize+epcGap, y+epcSize-quiet-float64(len(lines))*lineH)
+	pdf.MultiCell(epcCaptionW, lineH, caption, "", "L", false)
+}
+
+// drawEPCQR draws an EPC QR code, its quiet zone included, in the square
+// of the given size (mm) whose top left corner is x, y. The dark modules
+// are one filled path of runs, so neighbouring modules leave no seams
+// when a viewer anti-aliases the page.
+func drawEPCQR(pdf *fpdf.Fpdf, code *epcqr.Code, x, y, size float64) {
+	module := size / float64(code.Size+2*epcqr.QuietZone)
+	pdf.SetFillColor(0, 0, 0)
+	code.Runs(func(cx, cy, length int) {
+		left := x + float64(cx+epcqr.QuietZone)*module
+		top := y + float64(cy+epcqr.QuietZone)*module
+		right := left + float64(length)*module
+		bottom := top + module
+		pdf.MoveTo(left, top)
+		pdf.LineTo(right, top)
+		pdf.LineTo(right, bottom)
+		pdf.LineTo(left, bottom)
+		pdf.ClosePath()
+	})
+	pdf.DrawPath("F")
 }

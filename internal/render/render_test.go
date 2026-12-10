@@ -75,6 +75,77 @@ func TestCurrencySymbolStaysWithItsDocument(t *testing.T) {
 	}
 }
 
+// The EPC QR code reaches the template as an inline SVG with its caption,
+// and only for a document that can have one.
+func TestPrepareTplDataCarriesTheEPCQRCode(t *testing.T) {
+	cfg := sampleConfig()
+	d := PrepareTplData(cfg, resolveLoc(cfg), config.DocInvoice)
+	if !strings.HasPrefix(string(d.EPCQR), "<svg ") || !strings.HasSuffix(string(d.EPCQR), "</svg>") {
+		t.Fatalf("EPCQR = %.80q, want an SVG", d.EPCQR)
+	}
+	if want := locale.Get("en").Labels.EPCQR; want == "" || d.EPCQRLabel != want {
+		t.Errorf("EPCQRLabel = %q, want %q", d.EPCQRLabel, want)
+	}
+
+	no := false
+	for name, mutate := range map[string]func(*config.Config){
+		"epc_qr: false":   func(c *config.Config) { c.EPCQR = &no },
+		"not in EUR":      func(c *config.Config) { c.Currency = "USD" },
+		"without an IBAN": func(c *config.Config) { c.Company.Bank.IBAN = "" },
+		"already paid":    func(c *config.Config) { c.Invoice.Status = "PAID" },
+	} {
+		cfg := sampleConfig()
+		mutate(cfg)
+		if d := PrepareTplData(cfg, resolveLoc(cfg), config.DocInvoice); d.EPCQR != "" || d.EPCQRLabel != "" {
+			t.Errorf("%s: the template data still has a QR code", name)
+		}
+	}
+	if d := PrepareTplData(cfg, resolveLoc(cfg), config.DocQuote); d.EPCQR != "" {
+		t.Error("an offer is not paid: no QR code")
+	}
+}
+
+func TestDefaultTemplatePlacesTheEPCQRCode(t *testing.T) {
+	render := func(mutate func(*config.Config)) string {
+		t.Helper()
+		cfg := sampleConfig()
+		cfg.PayTerms = "Payable within 14 days."
+		mutate(cfg)
+		page, err := HTML(cfg, resolveLoc(cfg), config.DocInvoice, "", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	no := false
+
+	// The code stands in the summary row, before (left of) the totals box.
+	page := render(func(*config.Config) {})
+	start, box := strings.Index(page, `<div class="sum-area">`), strings.Index(page, `<div class="sum">`)
+	if start < 0 || box < start {
+		t.Fatal("the page has no summary row")
+	}
+	for _, want := range []string{`<div class="epc">`, `<svg `, "Scan with your banking app (EPC QR)"} {
+		if !strings.Contains(page[start:box], want) {
+			t.Errorf("the summary row lacks %q before the totals box", want)
+		}
+	}
+	// The payment sentence stays where it was.
+	if !strings.Contains(page, `<div class="pay-note">Payable within 14 days.`) {
+		t.Error("the page lacks the payment sentence")
+	}
+
+	page = render(func(c *config.Config) { c.EPCQR = &no })
+	if strings.Contains(page, `<div class="epc">`) || !strings.Contains(page, `<div class="sum">`) {
+		t.Error("with epc_qr: false the summary row is the totals box alone")
+	}
+	// The code does not depend on payment terms.
+	page = render(func(c *config.Config) { c.PayTerms, c.PayMethod = "", "" })
+	if !strings.Contains(page, `<div class="epc">`) || strings.Contains(page, `<div class="pay-note">`) {
+		t.Error("without payment terms: the code, and no payment sentence")
+	}
+}
+
 // The language attribute is the language, however it was written.
 func TestHTMLLangIsNormalized(t *testing.T) {
 	for language, want := range map[string]string{"EN_us": "en", "de-DE": "de", "": "de"} {

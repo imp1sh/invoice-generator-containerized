@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/epcqr"
 	"github.com/imp1sh/invoice-generator-containerized/internal/ledger"
 	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 	"github.com/imp1sh/invoice-generator-containerized/internal/mail"
@@ -161,6 +162,12 @@ func buildDocument(src *definitionSource, dirs DataDirs, p issueParams) (*docume
 	}
 
 	loc := cfg.Locale()
+	// An invoice without an EPC QR code because of its bank data says so:
+	// the operator wanted one. The cases where a document cannot have one
+	// (an offer, epc_qr: false, not in EUR, nothing to pay) stay silent.
+	if _, note := epcqr.ForInvoice(cfg, docType, loc); note != "" {
+		fmt.Fprintf(os.Stderr, "Note: %s: no EPC QR code: %s\n", src.Name, note)
+	}
 	companyDir := src.Dir
 	if companyPath != "" {
 		companyDir = filepath.Dir(companyPath)

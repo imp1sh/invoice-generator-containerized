@@ -64,6 +64,8 @@ type Labels struct {
 	// OfferReference names the offer an invoice is based on; it is
 	// formatted with the offer number and the offer date.
 	OfferReference string
+	// EPCQR is the caption under the payment QR code.
+	EPCQR string
 }
 
 // Locale defines formatting rules and labels for a language.
@@ -113,6 +115,7 @@ var locales = map[string]*Locale{
 			Preview:       "VORSCHAU", ServiceDate: "Leistungsdatum", ServicePeriod: "Leistungszeitraum",
 			ServiceDateIsInvoiceDate: "Leistungsdatum entspricht Rechnungsdatum.",
 			OfferReference:           "Gemäß Angebot %s vom %s.",
+			EPCQR:                    "Mit Banking-App scannen (GiroCode)",
 		},
 		DateFormat: "02.01.2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -131,6 +134,7 @@ var locales = map[string]*Locale{
 			Preview:       "PREVIEW", ServiceDate: "Service date", ServicePeriod: "Service period",
 			ServiceDateIsInvoiceDate: "The service date is the invoice date.",
 			OfferReference:           "As per quote %s of %s.",
+			EPCQR:                    "Scan with your banking app (EPC QR)",
 		},
 		DateFormat: "01/02/2006", DecimalSep: ".", ThousandSep: ",", CurrencyPos: "before", CurrencySpace: false,
 	},
@@ -149,6 +153,7 @@ var locales = map[string]*Locale{
 			Preview:       "APERÇU", ServiceDate: "Date de prestation", ServicePeriod: "Période de prestation",
 			ServiceDateIsInvoiceDate: "La date de prestation est la date de facture.",
 			OfferReference:           "Selon devis %s du %s.",
+			EPCQR:                    "Scanner avec l'appli bancaire (EPC QR)",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: " ", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -167,6 +172,7 @@ var locales = map[string]*Locale{
 			Preview:       "VISTA PREVIA", ServiceDate: "Fecha del servicio", ServicePeriod: "Período del servicio",
 			ServiceDateIsInvoiceDate: "La fecha del servicio es la fecha de la factura.",
 			OfferReference:           "Según presupuesto %s del %s.",
+			EPCQR:                    "Escanee con su app bancaria (EPC QR)",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -185,6 +191,7 @@ var locales = map[string]*Locale{
 			Preview:       "ANTEPRIMA", ServiceDate: "Data della prestazione", ServicePeriod: "Periodo della prestazione",
 			ServiceDateIsInvoiceDate: "La data della prestazione è la data della fattura.",
 			OfferReference:           "Come da preventivo %s del %s.",
+			EPCQR:                    "Inquadra con la tua app bancaria (EPC QR)",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -203,6 +210,7 @@ var locales = map[string]*Locale{
 			Preview:       "VOORBEELD", ServiceDate: "Leverdatum", ServicePeriod: "Leveringsperiode",
 			ServiceDateIsInvoiceDate: "De leverdatum is de factuurdatum.",
 			OfferReference:           "Volgens offerte %s van %s.",
+			EPCQR:                    "Scan met uw bank-app (EPC-QR)",
 		},
 		DateFormat: "02-01-2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "before", CurrencySpace: true,
 	},
@@ -221,6 +229,7 @@ var locales = map[string]*Locale{
 			Preview:       "PRÉ-VISUALIZAÇÃO", ServiceDate: "Data do serviço", ServicePeriod: "Período do serviço",
 			ServiceDateIsInvoiceDate: "A data do serviço é a data da fatura.",
 			OfferReference:           "Conforme orçamento %s de %s.",
+			EPCQR:                    "Digitalize com a app do banco (EPC QR)",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},

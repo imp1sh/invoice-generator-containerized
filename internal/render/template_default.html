@@ -172,9 +172,22 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
 .sum-area {
     display: flex;
     justify-content: flex-end;
+    align-items: flex-start;
     margin-bottom: 22px;
     page-break-inside: avoid;
 }
+
+/* When the invoice has one, the EPC QR code (GiroCode) stands at the left
+   of the totals it pays: a banking app scans it and fills in the transfer.
+   The space there is empty and the totals box nearly as tall as the code,
+   so the code costs the page little height. The code is a vector image
+   whose markup carries its size, 30 mm including the quiet zone (about
+   0.6 mm a module). The caption stands at its right, its last line level
+   with the bottom of the dark modules: the padding is the quiet zone. */
+.epc { display: flex; align-items: flex-end; gap: 4mm; margin-right: auto; }
+.epc-code { flex: none; }
+.epc-code svg { display: block; }
+.epc-label { max-width: 40mm; padding-bottom: 2.4mm; font-size: 7.5px; line-height: 1.3; color: var(--soft); }
 
 .sum {
     width: 260px;
@@ -298,8 +311,15 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
     </tbody>
 </table>
 
-<!-- Summary -->
-<div class="sum-area"><div class="sum">
+<!-- Summary, and at its left the EPC QR code that pays it -->
+<div class="sum-area">
+    {{ if .EPCQR }}
+    <div class="epc">
+        <div class="epc-code">{{ .EPCQR }}</div>
+        <div class="epc-label">{{ .EPCQRLabel }}</div>
+    </div>
+    {{ end }}
+    <div class="sum">
     {{ if .HasVAT }}
     <div class="sr"><span class="l">{{ .LB.Subtotal }}</span><span class="v">{{ .Subtotal }}</span></div>
     <div class="sr"><span class="l">{{ .TaxLabel }}</span><span class="v">{{ .TaxAmt }}</span></div>

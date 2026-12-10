@@ -62,6 +62,12 @@ type Config struct {
 	// re-rendering an issued invoice never picks up a later company
 	// default.
 	Zugferd bool `yaml:"zugferd" toml:"zugferd"`
+	// EPCQR puts an EPC QR code (GiroCode) on the invoice: a banking app
+	// scans it and fills in the transfer. Unset means yes; epc_qr: false
+	// opts out, in company.yaml for every invoice or in a definition for
+	// one. Whether a code can be made at all is decided by the document
+	// (epcqr.ForInvoice).
+	EPCQR *bool `yaml:"epc_qr,omitempty" toml:"epc_qr"`
 	// LanguageOverrides holds per-language variants of the free-text
 	// sender fields (payment_terms, payment_method, notice). They are
 	// applied after the company/definition layering, so the sender's
@@ -98,6 +104,10 @@ type Config struct {
 	// definition that was already issued.
 	ID string `yaml:"id,omitempty" toml:"id"`
 }
+
+// WantsEPCQR reports whether the document asks for an EPC QR code: it does
+// unless epc_qr: false says otherwise.
+func (c *Config) WantsEPCQR() bool { return c.EPCQR == nil || *c.EPCQR }
 
 // Definition kinds (the kind: key).
 const (

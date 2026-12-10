@@ -64,6 +64,11 @@ vat:
 payment_terms: "Payable within 14 days of invoice date."
 payment_method: "Bank transfer"
 
+# Every invoice in EUR carries an EPC QR code (GiroCode) built from
+# company.bank above: a banking app scans it and fills in the transfer.
+# Opt out here for all invoices, or in a definition for one.
+# epc_qr: false
+
 # Outgoing mail relay: invoices marked for delivery (mail: true in the
 # invoice definition) are emailed through this relay when they are
 # issued. The password is a secret — when this file lives in version

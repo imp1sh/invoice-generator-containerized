@@ -14,7 +14,6 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 | A9 | Med | Credit notes, multiple VAT rates |
 | S4 | Low | Chrome runs without its sandbox with full network access |
 | S7 | Low | Mutable `:latest`, provenance not verified |
-| F1 | — | Wanted: an EPC QR code in every invoice |
 | N2–N6, N8, N10 | — | Found during the rework, see below |
 
 ## a) Bugs
@@ -86,7 +85,7 @@ Legend: ✅ fixed · ◐ partly fixed · ☐ open
 
 | ID | Item |
 |---|---|
-| F1 | ☐ An EPC QR code (GiroCode) in every invoice, so that the customer scans it with a banking app instead of typing IBAN, amount and reference. The payload follows EPC069-12 and comes from `company.bank` (IBAN, BIC, account holder), the invoice number as the remittance text and the gross total in EUR. It is drawn as vector graphics in both renderers, and only where it can be valid: an invoice (not an offer) in EUR with an IBAN and an amount due |
+| F1 | ✅ An EPC QR code (GiroCode) in every invoice, so that the customer scans it with a banking app instead of typing IBAN, amount and reference. `internal/epcqr` builds the EPC069-12 payload (version 002, so the BIC is optional): `company.bank` (IBAN, BIC, `account_holder`, else `company.name`), the gross total in EUR and "Rechnung inv-2026-001" as the remittance text; the name is shortened if the payload would exceed the 331 bytes of version 13. It is encoded at level M (`github.com/boombuler/barcode`) and drawn as vector graphics in both renderers, 30 mm with the quiet zone, at the left of the totals box: there a one-page invoice holds as many line items as without the code in Chrome (11) and one fewer in fpdf (16 of 17) — under the totals the code had cost 3 and 4 and left the payment sentence alone on a second page. Only an invoice in EUR with an amount due and not `status: PAID` gets one; `epc_qr: false` opts out in `company.yaml` or a definition; a missing or mistyped IBAN or a malformed BIC prints a note instead. Every fixture of the A8 gate, a preview and 58 documents whose totals land at every height of pages 1 and 2 decode (ZXing and zbar) to the printed IBAN, total and number, in both renderers; the Mustang gate stays valid. `TestPayloadFollowsTheSpecification`, `TestNormalizeIBAN`, `TestForInvoiceKnowsWhenThereIsNoCode`, `TestMatrixIsTheOneThatWasScanned` (the decoded matrix, pinned by hash), `TestGenerateDrawsTheEPCQRCode`, `TestSVGDrawsTheModulesOfTheCode`, `TestDefaultTemplatePlacesTheEPCQRCode`, `TestCLIIssuedInvoicesCarryTheEPCQRCode`, `TestCLIEPCQRNote` |
 
 ## Reproducing
 

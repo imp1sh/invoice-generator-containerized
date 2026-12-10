@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/imp1sh/invoice-generator-containerized/internal/config"
+	"github.com/imp1sh/invoice-generator-containerized/internal/epcqr"
 	"github.com/imp1sh/invoice-generator-containerized/internal/locale"
 )
 
@@ -139,6 +140,14 @@ type TplData struct {
 	BankName  string
 	BankIBAN  string
 	BankBIC   string
+
+	// EPCQR is the EPC QR code (GiroCode) as an inline SVG, and EPCQRLabel
+	// its caption. Both are empty when the document has no code: an offer,
+	// epc_qr: false, an invoice that is not in EUR, has no IBAN or owes
+	// nothing. A custom template prints it where it wants it:
+	//   {{ if .EPCQR }}{{ .EPCQR }}{{ .EPCQRLabel }}{{ end }}
+	EPCQR      template.HTML
+	EPCQRLabel string
 }
 
 // TplRow is a single line item for the HTML template.
@@ -317,6 +326,11 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 		BankName:  cfg.Company.Bank.Name,
 		BankIBAN:  cfg.Company.Bank.IBAN,
 		BankBIC:   cfg.Company.Bank.BIC,
+	}
+	if code, _ := epcqr.ForInvoice(cfg, docType, loc); code != nil {
+		// The markup is made of integers only: the module matrix of the code.
+		d.EPCQR = template.HTML(code.SVG("30mm")) //nolint:gosec // G203: generated from the module matrix and a constant size, no input text
+		d.EPCQRLabel = lb.EPCQR
 	}
 	return d
 }
